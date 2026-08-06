@@ -92,6 +92,7 @@ videos/
 *.png
 !frontend/src/assets/pet/*.png
 *.gif
+!assets/readme/*.gif
 *.bmp
 *.mp4
 *.avi
