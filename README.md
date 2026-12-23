@@ -1,8 +1,19 @@
+# VisionPay Agent Platform
+
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="VisionPay Agent Platform：连接数据集版本、模型训练、商品检测、计价和自助结算的零售视觉智能体平台">
+  <img src="assets/readme/visionpay.svg" width="160" alt="VisionPay 商品识别图标">
 </p>
 
-# VisionPay Agent Platform
+<p align="center">
+  面向零售自助结算的多智能体平台，支持商品识别、自动计价与模型训练。
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/YOLO-11-2563EB?style=flat-square" alt="YOLO11">
+  <img src="https://img.shields.io/badge/FastAPI-0.110-009688?style=flat-square" alt="FastAPI 0.110">
+  <img src="https://img.shields.io/badge/Vue-3-42B883?style=flat-square" alt="Vue 3">
+  <img src="https://img.shields.io/badge/PostgreSQL-15-336791?style=flat-square" alt="PostgreSQL 15">
+</p>
 
 <p align="center">
   <a href="#产品演示">产品演示</a> ·
@@ -13,21 +24,6 @@
   <a href="#11-api-概览">API</a> ·
   <a href="#14-常见问题">常见问题</a>
 </p>
-
-VisionPay Agent Platform 是一个面向零售自助结算场景的商品视觉识别平台。系统以 YOLOv11 完成图片、视频和实时画面的商品检测，以 FastAPI 管理数据集、训练任务、模型版本、商品与价格，以 Vue 3 提供智能对话、数据集版本、模型训练、自助结算和运营管理界面。
-
-当前版本已经形成完整的版本链路：
-
-```text
-模型版本
-→ 训练任务
-→ 数据集版本
-→ class_index
-→ 稳定 product_id / product_key
-→ 商品名称、条码和价格
-```
-
-这条链路解决了数据集增删商品后类别编号变化、同一数据集重复训练、检测模型切换以及历史训练结果追溯等问题。
 
 ## 产品演示
 
@@ -217,6 +213,8 @@ flowchart LR
 ```
 
 ### 2.2 稳定商品身份与计价
+
+每次检测都可以从模型版本追溯到训练任务和数据集版本。系统用该版本的 `class_index` 查找对应的 `product_id` 和 `product_key`，再读取商品名称、条码和价格。
 
 `class_index` 是某个数据集版本内的 YOLO 类别编号，删除商品后可能变化，不能作为永久商品主键。系统使用以下规则保持商品身份稳定：
 
