@@ -25,11 +25,46 @@
 
 ## 产品演示
 
-上传商品图片后，可以在对话中查看检测结果、查询单价，或让 Agent 生成调价预览。价格变更需要用户确认。
+<img src="assets/readme/welcom.gif" width="100%" alt="VisionPay 欢迎界面与品牌动画">
 
-![智能对话与多 Agent 协作](assets/readme/chat.gif)
+点击下方动图可查看大图。
 
-[自助结算演示](assets/readme/checkout.gif) · [模型训练演示](assets/readme/training.gif) · [查看全部演示](guides/demos.md)
+<table>
+  <tr>
+    <th align="center" width="50%">智能对话 · Chat</th>
+    <th align="center" width="50%">自助结算 · Checkout</th>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/readme/chat.gif"><img src="assets/readme/chat.gif" width="100%" loading="lazy" alt="智能对话演示"></a></td>
+    <td width="50%"><a href="assets/readme/checkout.gif"><img src="assets/readme/checkout.gif" width="100%" loading="lazy" alt="自助结算演示"></a></td>
+  </tr>
+  <tr>
+    <th align="center" width="50%">数据集管理 · Datasets</th>
+    <th align="center" width="50%">模型训练 · Training</th>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/readme/dataset.gif"><img src="assets/readme/dataset.gif" width="100%" loading="lazy" alt="数据集管理演示"></a></td>
+    <td width="50%"><a href="assets/readme/training.gif"><img src="assets/readme/training.gif" width="100%" loading="lazy" alt="模型训练演示"></a></td>
+  </tr>
+  <tr>
+    <th align="center" width="50%">商品价目表 · Pricing</th>
+    <th align="center" width="50%">运营看板 · Dashboard</th>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/readme/prices.gif"><img src="assets/readme/prices.gif" width="100%" loading="lazy" alt="商品价目表演示"></a></td>
+    <td width="50%"><a href="assets/readme/dashboard.gif"><img src="assets/readme/dashboard.gif" width="100%" loading="lazy" alt="运营看板演示"></a></td>
+  </tr>
+  <tr>
+    <th align="center" width="50%">历史记录 · History</th>
+    <th align="center" width="50%">账号设置 · Settings</th>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/readme/history.gif"><img src="assets/readme/history.gif" width="100%" loading="lazy" alt="历史记录演示"></a></td>
+    <td width="50%"><a href="assets/readme/settings.gif"><img src="assets/readme/settings.gif" width="100%" loading="lazy" alt="账号设置演示"></a></td>
+  </tr>
+</table>
+
+[单独查看演示页](guides/demos.md) · [查看操作指南](guides/usage.md)
 
 ## 系统架构
 
