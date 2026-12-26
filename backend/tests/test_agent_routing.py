@@ -124,6 +124,63 @@ def test_explicit_price_change_overrides_dataset_conversation():
     assert decision.method == "explicit_intent"
 
 
+@pytest.mark.parametrize("message", [
+    "这个版本可乐多少钱？",
+    "版本26的可乐现在一瓶几元？只读查询",
+    "把数据集版本1的商品1可乐改为4.4元",
+])
+def test_price_fallback_with_dataset_context(message):
+    decision = AgentRouter().route(message, preferred_agent="dataset")
+    assert decision.agent == "catalog"
+
+
+def test_changing_dataset_name_is_not_a_price_change():
+    decision = AgentRouter().route("把数据集版本1改为可乐试验版", preferred_agent="dataset")
+    assert decision.agent == "dataset"
+
+
+@pytest.mark.parametrize("message", [
+    "版本381商品123的乌龙茶准备调价，金额我还在算。发个调价表单让我补。",
+    "我在核账，只报版本ID 220下燕麦片的商品名和含币种的单价。",
+    "交班前要核一下纯牛奶的零售单价，限定数据集编号248。",
+    "用你刚查到的ID去查无糖豆浆的单位售价。",
+    "请把版本409的商品135（苹果汁）单价调到3.16元，先给我确认卡。",
+    "请将原味酸奶每件价格设为5.38元，版本ID 451，产品ID 153，生成确认预览。",
+])
+def test_catalog_fallback_after_invalid_router_json(message):
+    assert AgentRouter().deterministic_safety(message, preferred_agent="dataset") is None
+    decision = AgentRouter().route(message, preferred_agent="dataset")
+    assert decision.agent == "catalog"
+    assert decision.method == "explicit_intent"
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("什么是商品调价表单？", "knowledge"),
+    ("什么是零售单价？", "knowledge"),
+    ("训练任务每小时多少钱？", "training"),
+    ("给数据集新增样品，商品名牛奶，零售单价3元", "dataset"),
+    ("把训练预算改成500元", "training"),
+])
+def test_catalog_fallback_does_not_capture_other_domains(message, expected):
+    assert AgentRouter().route(message).agent == expected
+
+
+@pytest.mark.parametrize("content", [
+    ['catalog'], '{"agents":1}', '{"agents":{"catalog":1}}',
+    '{"agents":["catalog","other"]}', '{"agents":["catalog"],"tasks":{"catalog":42}}',
+    '{"agents":["catalog"],"tasks":{"catalog":"改为4元"}", "reason":"调价"}',
+])
+def test_router_rejects_malformed_decisions(content):
+    assert AgentRouter._parse_llm_decision(content, "查价") is None
+
+
+def test_compact_single_preserves_user_message():
+    message = '请查“牛奶”的价格'
+    result = AgentRouter._parse_llm_decision('{"agents":["catalog"]}', message)
+    assert result.execution_mode == "single"
+    assert result.task_for("catalog", "") == message
+
+
 def test_explicit_training_start_overrides_dataset_conversation():
     decision = AgentRouter().route(
         "使用数据集 2 启动训练",
@@ -492,3 +549,32 @@ def test_deterministic_safety_defers_dataset_combo_to_llm():
     assert router.deterministic_safety("归档旧的数据集版本") is None
     assert router.route("查看所有数据集版本", has_attachments=True).agent == "dataset"
     assert router.route("归档旧的数据集版本").agent == "dataset"
+
+
+@pytest.mark.parametrize("message", [
+    "版本123多少钱", "版本12的售价", "版本42的训练费用多少钱", "版本7详情和咖啡单价",
+    "版本21先查商品再改价格", "把版本21的牛奶改价", "查询两个版本咖啡的价格",
+    "版本12中咖啡的单价？另请查数据集", "查看版本8的模型价格", "版本2按上次的单价",
+])
+def test_fast_read_leaves_complex_or_underspecified_requests_to_planner(message):
+    assert AgentRouter.fast_read(message) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message,agent", [
+    ("查版本 27 的瓶装水单价", "catalog"), ("请查看数据集#501的详情", "dataset"),
+])
+async def test_scoped_read_skips_only_fresh_planning(monkeypatch, message, agent):
+    from unittest.mock import AsyncMock
+    from app.agent.orchestrator import MultiAgentOrchestrator
+
+    o = MultiAgentOrchestrator(user_id=1, scene_id=1, session_uuid="test")
+    planner = AsyncMock(return_value=RouteDecision.single(agent, "llm", 1.0, "test"))
+    monkeypatch.setattr(o.router, "route_llm", planner)
+    direct = await o.aroute(message)
+    assert direct.method == "fast_read" and direct.agents == [agent]
+    planner.assert_not_awaited()
+    for kw in (dict(preferred_agent="catalog"), dict(active_workflow_agent="training"), dict(has_attachments=True)):
+        assert (await o.aroute(message, **kw)).method == "llm"
+    monkeypatch.setattr(settings, "AGENT_ROUTING_MODE", "embedding_only")
+    assert (await o.aroute(message)).method != "fast_read"

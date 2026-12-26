@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from langchain_core.tools import StructuredTool
 
 from app.agent.tools.common import json_text
@@ -84,7 +86,22 @@ def _version_price_rows(db, dataset_version_id: int, keyword: str, unpriced_only
     return rows
 
 
-def build_catalog_tools(user_id: int, session_uuid: str) -> list:
+def price_query_version(message: str) -> int | None:
+    """Bind only explicit, unambiguous read requests from the original user turn."""
+    if not re.search(r"价|多少钱|几元", message):
+        return None
+    if re.search(r"全部|所有|各版|跨|其他|其它|对比|比较|分别|哪些|排除|忽略|不是|不要|别查|"
+                 r"改|调价|更新|清除|预览|确认|设置|批量|上次|上轮|之前|上一|旧版|模型|训练|"
+                 r"不同版|多个版|每个版|其余|除外|以外|之外|另一|默认版|当前版|最新版", message):
+        return None
+    if len(re.findall(r"\d+", message)) != 1:
+        return None
+    match = re.search(r"(?:数据集(?:版本)?|版本)\s*(?:编号|ID|号)?\s*[:：#]?\s*([1-9]\d{0,9})(?![\w.-])",
+                      message, re.I | re.ASCII)
+    return int(match[1]) if match else None
+
+
+def build_catalog_tools(user_id: int, session_uuid: str, *, read_version: int | None = None) -> list:
     def _preview(action: str, parameters: dict) -> str:
         db = SessionLocal()
         try:
@@ -105,9 +122,11 @@ def build_catalog_tools(user_id: int, session_uuid: str) -> list:
         dataset_version_id: int | None = None, keyword: str = "", unpriced_only: bool = False
     ) -> str:
         """查询某数据集版本的实时价目表；省略版本时默认当前检测模型绑定的数据集版本。"""
+        if read_version is not None and dataset_version_id not in (None, read_version):
+            return json_text({"error": f"本轮仅查询数据集版本 {read_version}，请使用该版本重新查询"})
         db = SessionLocal()
         try:
-            resolved_id = dataset_version_id or _default_dataset_version_id(db)
+            resolved_id = read_version or dataset_version_id or _default_dataset_version_id(db)
             if resolved_id is None:
                 return json_text({"error": "没有可用的数据集版本"})
             dataset = db.query(DatasetVersion).filter(
@@ -120,7 +139,7 @@ def build_catalog_tools(user_id: int, session_uuid: str) -> list:
                 {
                     "dataset_version_id": resolved_id,
                     "version": dataset.version,
-                    "is_default_scope": dataset_version_id is None,
+                    "is_default_scope": dataset_version_id is None and read_version is None,
                     "items": rows,
                 }
             )
@@ -189,7 +208,8 @@ def build_catalog_tools(user_id: int, session_uuid: str) -> list:
 
     return [
         StructuredTool.from_function(list_product_prices, name="list_product_prices"),
-        StructuredTool.from_function(search_product_prices, name="search_product_prices"),
+        *([StructuredTool.from_function(search_product_prices, name="search_product_prices")]
+          if read_version is None else []),
         StructuredTool.from_function(
             preview_update_product_price, name="preview_update_product_price"
         ),

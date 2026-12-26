@@ -78,6 +78,7 @@ class MultiAgentOrchestrator:
         context_state: dict | None = None,
         custom_instructions: str = "",
         detection_agent_factory: Callable = DetectionAgent,
+        catalog_read_version: int | None = None,
     ) -> None:
         self.user_id = user_id
         self.scene_id = scene_id
@@ -86,6 +87,7 @@ class MultiAgentOrchestrator:
         self.custom_instructions = str(custom_instructions or "")
         self.detection_agent_factory = detection_agent_factory
         self.router = AgentRouter()
+        self.catalog_read_version = catalog_read_version
 
     def route(
         self,
@@ -110,7 +112,7 @@ class MultiAgentOrchestrator:
         preferred_agent: str | None = None,
         active_workflow_agent: str | None = None,
     ) -> RouteDecision:
-        """Async routing: session-continuation intents → LLM router → hybrid fallback."""
+        """Session continuation, scoped reads, LLM planning, then hybrid fallback."""
         decision = self.router.deterministic_safety(
             message,
             has_attachments=has_attachments,
@@ -127,6 +129,10 @@ class MultiAgentOrchestrator:
             return decision
 
         if str(settings.AGENT_ROUTING_MODE).strip().lower() != "embedding_only":
+            if not (has_attachments or preferred_agent or active_workflow_agent):
+                direct = self.router.fast_read(message)
+                if direct:
+                    return direct
             llm_decision = await self.router.route_llm(
                 message,
                 has_attachments=has_attachments,
@@ -181,7 +187,7 @@ class MultiAgentOrchestrator:
         if agent == "training":
             return TrainingAgent(**kwargs)
         if agent == "catalog":
-            return CatalogAgent(**kwargs)
+            return CatalogAgent(**kwargs, read_version=self.catalog_read_version)
         return KnowledgeAgent(**kwargs)
 
     def _agent_stream(

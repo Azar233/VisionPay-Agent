@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import MultiAgentOrchestrator
+from app.agent.tools.catalog_tools import price_query_version
 from app.agent.detection_agent import DetectionAgent
 from app.agent.routing import AGENT_NAMES, RouteDecision
 from app.agent.tools.interaction_tools import validate_form_submission
@@ -337,6 +338,7 @@ async def chat_stream(
         context_state=context_state,
         custom_instructions=current_user.agent_custom_instructions or "",
         detection_agent_factory=DetectionAgent,
+        catalog_read_version=None if form_submission or attachment_paths else price_query_version(message),
     )
     agent_message = message
     if form_submission and form_definition:

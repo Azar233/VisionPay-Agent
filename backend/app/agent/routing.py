@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import asdict, dataclass, field
 
 from app.config.settings import settings
@@ -143,21 +144,22 @@ LLM_ROUTER_PROMPT = """你是 VisionPay 多智能体系统的路由器。根据�
 - detection：对聊天附件执行商品检测（识别商品、数量、置信度、计价清单）；也负责检测任务的统计与历史查询（如"今天检测了多少任务""识别了多少东西""查询检测情况"），这类统计问题即使没有附件也应交给 detection，而不是 knowledge。
 - dataset：数据集版本与样品工作流（查询/创建/派生/冻结/归档/删除版本，添加商品样品与标注）。
 - training：训练任务、进度、指标与默认模型管理。
-- catalog：商品目录、条码、价格、缺价状态查询与改价。
+- catalog：商品目录、条码、价格、缺价状态查询与改价。询问商品“几元、多少钱”或要求“改为某金额”都属于 catalog。数据集版本号仅用来限定商品范围时，只分给 catalog，保留版本、商品和金额；用户还要求查询或核验版本本身时，再按依赖关系组合 dataset 与 catalog。
 - knowledge：平台能力与通用概念解释、操作知识、故障案例；也接收一切无法归入其他领域的意图。
 
-只输出一行严格 JSON，不要输出任何其他文字：
-{"agents": ["agent名"], "mode": "single|parallel|pipeline", "tasks": {"agent名": "子任务"}, "reason": "一句话理由"}
+只输出一行 JSON 对象，不输出理由、Markdown 或其他文字。
+单领域只返回 agents，例如 {"agents":["catalog"]}。系统直接传递用户原话，不要重复生成子任务。
+多领域才返回 mode 和 tasks，例如 {"agents":["dataset","catalog"],"mode":"parallel","tasks":{"dataset":"读取版本详情","catalog":"查询商品价格"}}。
 
 规则：
-1. agents 只能来自上述 5 个；只有一个 Agent 时 mode 必须是 single。
+1. agents 只能来自上述 5 个。单领域省略 mode 和 tasks。
 2. 多个 Agent 相互独立（例如"检测图片并解释什么是 mAP"）→ parallel；后一个 Agent 依赖前一个的输出（例如"识别图中商品并查询它们的价格"，查价依赖检测结果）→ pipeline，agents 按执行顺序排列。
-3. tasks 必须覆盖 agents 中的每个 Agent；子任务用简洁、自包含的中文，只保留该 Agent 职责范围内的意图，不要包含其他 Agent 的内容。
+3. 多领域的 tasks 必须覆盖每个 Agent。子任务保留必要的编号、商品、金额和执行条件，用简洁中文，不在字符串中使用英文双引号。
 4. 用户消息中的每一个意图都必须分配给某个 Agent，不得遗漏；无法归类的意图交给 knowledge。
 5. 有附件且用户表达检测、识别、盘点或结算意图时，agents 必须包含 detection。
 6. 用户明确要求切换、转交或点名某个 Agent（如"切换 detection""让 Catalog 来处理"）时，直接路由到该 Agent，该指令优先于上下文延续。
 7. 如果用户意图是在延续上一轮的领域工作流，优先保持该 Agent。
-8. 拿不准时只返回 ["knowledge"]，mode 为 single。"""
+8. 拿不准时返回 {"agents":["knowledge"]}。"""
 
 LLM_ROUTER_TIMEOUT_SECONDS = 20
 
@@ -252,11 +254,16 @@ class AgentRouter:
     @staticmethod
     def _explicit_management_intent(message: str) -> RouteDecision | None:
         lowered = message.lower()
-        price_terms = ("价格", "价目", "单价", "定价")
-        price_actions = ("改", "修改", "更新", "设置", "清除", "取消", "查询", "查看", "多少", "未定价")
-        if any(term in lowered for term in price_terms) and any(
+        price_terms = ("价格", "价目", "单价", "定价", "售价")
+        price_actions = ("改", "更新", "设置", "清除", "取消", "查", "核", "多少", "未定价", "报", "列出", "给出")
+        explicit_price = any(term in lowered for term in price_terms) and any(
             action in lowered for action in price_actions
-        ):
+        )
+        amount_change = re.search(r"(?:改为|改成|调至|调到|设为)\s*\d+(?:\.\d+)?\s*元", lowered)
+        price_request = explicit_price or any(cue in lowered for cue in ("调价", "改价", "查价"))
+        amount_request = amount_change or "多少钱" in lowered or "几元" in lowered
+        cost_context = any(cue in lowered for cue in ("预算", "费用", "运费", "每小时", "算力"))
+        if (price_request or amount_request) and not cost_context:
             return RouteDecision.single("catalog", "explicit_intent", 0.99, "明确的价目表操作")
 
         if "训练" in lowered and any(
@@ -474,13 +481,39 @@ class AgentRouter:
         这里只保留数据集“添加样品”工作流的字段延续，它依赖会话上下文而非领域意图。
         """
         preferred = preferred_agent if preferred_agent in AGENT_NAMES else None
-        if preferred == "dataset" and any(
-            cue in message.lower()
-            for cue in ("商品名", "商品名称", "类别名", "类别英文名", "class_name", "train_new", "train_existing")
+        if preferred != "dataset":
+            return None
+        lowered = message.lower()
+        sample_fields = ("类别名", "类别英文名", "class_name", "train_new", "train_existing")
+        if any(cue in lowered for cue in sample_fields) or (
+            "商品名" in lowered and not self._explicit_management_intent(message)
         ):
             return RouteDecision.single("dataset", "conversation_context", 0.96, "继续补充数据集样品字段")
 
         return None
+
+    @staticmethod
+    def fast_read(message: str) -> RouteDecision | None:
+        """Only short, fully scoped, read-only requests can bypass planning."""
+        if len(message) > 80:
+            return None
+        text = re.sub(r"[ \t]", "", message).rstrip("。?？")
+        prefix = r"(?:请)?(?:帮我)?(?:查一下|查询|查看|查|核对|给出|告诉我|报一下)?"
+        scope = r"(?:数据集(?:版本)?|版本)(?:编号|ID|id)?[:：#]?[1-9]\d{0,9}(?!\d)"
+        if re.fullmatch(prefix + scope + r"的?(?:详情|版本号|版本标识)", text):
+            return RouteDecision.single("dataset", "fast_read", 1.0, "指定数据集的只读查询")
+        match = re.fullmatch(
+            prefix + scope + r"(?:下|中|里|的)?(?:商品)?([\w\-]{1,24}?)的?"
+            r"(?:(?:零售)?(?:价格|单价|售价)(?:是多少|多少)?|多少钱|几元)", text,
+        )
+        if not match or match[1] in ("的", "中", "下", "里") or re.search(
+            r"和|及|同时|再|然后|先|并|或|与|另|还|版本|训练|模型|识别|检测|样品|数据集|"
+            r"改|设|调|删除|取消|清除|更新|确认|提交|预览|如何|为什么|解释|费用|预算|算力|"
+            r"任务|日志|商品名|它|上次|刚才|这个|那个|这些|对比|比较|详情|之后|接着|以及|顺便|"
+            r"多少|清空|添加|录入|停止|启动|开销|成本|运费|导入|归档|冻结", match[1]
+        ):
+            return None
+        return RouteDecision.single("catalog", "fast_read", 1.0, "指定版本的只读查价")
 
     async def route_llm(
         self,
@@ -523,7 +556,8 @@ class AgentRouter:
                     [
                         SystemMessage(content=LLM_ROUTER_PROMPT),
                         HumanMessage(content=f"上下文：{hints}\n用户消息：{message}"),
-                    ]
+                    ],
+                    response_format={"type": "json_object"},
                 ),
                 timeout=LLM_ROUTER_TIMEOUT_SECONDS,
             )
@@ -536,27 +570,29 @@ class AgentRouter:
     @staticmethod
     def _parse_llm_decision(content: str, message: str) -> RouteDecision | None:
         """Validate the LLM router JSON payload into a ``RouteDecision``."""
-        text = (content or "").strip()
+        if not isinstance(content, str):
+            return None
+        text = content.strip()
         if text.startswith("```"):
             text = text.strip("`").lstrip("json").strip()
         try:
             payload = json.loads(text)
         except (TypeError, json.JSONDecodeError):
-            logger.warning("LLM 路由返回非 JSON 内容: %s", text[:200])
+            logger.warning("LLM 路由返回无效 JSON，降级处理")
             return None
         if not isinstance(payload, dict):
             return None
 
-        agents = [
-            str(a).strip().lower()
-            for a in (payload.get("agents") or [])
-            if str(a).strip().lower() in AGENT_NAMES
-        ]
-        agents = list(dict.fromkeys(agents))
-        if not agents:
+        names = payload.get("agents")
+        if not isinstance(names, list) or not names or not all(isinstance(a, str) for a in names):
+            return None
+        agents = list(dict.fromkeys(a.strip().lower() for a in names))
+        if any(a not in AGENT_NAMES for a in agents):
             return None
 
-        mode = str(payload.get("mode") or "single").strip().lower()
+        if not isinstance(payload.get("mode", "single"), str) or not isinstance(payload.get("reason", ""), str):
+            return None
+        mode = payload.get("mode", "single").strip().lower()
         if mode not in ("single", "parallel", "pipeline"):
             mode = "single"
         if len(agents) == 1:
@@ -564,8 +600,12 @@ class AgentRouter:
         elif mode == "single":
             mode = "parallel"
 
-        raw_tasks = payload.get("tasks") if isinstance(payload.get("tasks"), dict) else {}
-        tasks = {agent: str(raw_tasks.get(agent) or "").strip() for agent in agents}
+        raw_tasks = payload.get("tasks", {})
+        if not isinstance(raw_tasks, dict) or any(
+            key not in agents or not isinstance(task, str) for key, task in raw_tasks.items()
+        ):
+            return None
+        tasks = {agent: raw_tasks.get(agent, "").strip() for agent in agents}
         # 覆盖兜底：缺失的子任务用原始消息补齐，保证每个 Agent 都有输入。
         for agent, task in tasks.items():
             if not task:
@@ -610,6 +650,8 @@ class AgentRouter:
         dataset_edit = self._dataset_edit_intent(message, preferred)
         dataset_lifecycle = self._dataset_lifecycle_intent(message)
         general_knowledge = self._general_knowledge_intent(message)
+        if explicit_management and explicit_management.agent == "catalog" and (dataset_edit or general_knowledge):
+            explicit_management = None
 
         if has_attachments:
             parallel = self._parallel_intent(
@@ -659,14 +701,9 @@ class AgentRouter:
                 semantic,
             )
 
-        if preferred == "dataset" and any(
-            cue in message.lower()
-            for cue in ("商品名", "商品名称", "类别名", "类别英文名", "class_name", "train_new", "train_existing")
-        ):
-            return self._strong_intent_decision(
-                RouteDecision.single("dataset", "conversation_context", 0.96, "继续补充数据集样品字段"),
-                semantic,
-            )
+        continuation = self.deterministic_safety(message, preferred_agent=preferred)
+        if continuation:
+            return self._strong_intent_decision(continuation, semantic)
 
         if explicit_management:
             return self._strong_intent_decision(explicit_management, semantic)

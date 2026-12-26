@@ -6,11 +6,13 @@ from app.agent.tools import build_catalog_tools, build_interaction_tools, build_
 
 
 class CatalogAgent(ScopedToolAgent):
-    def __init__(self, *, user_id: int, session_uuid: str) -> None:
+    def __init__(self, *, user_id: int, session_uuid: str, read_version: int | None = None) -> None:
+        scope = (f"\n本轮只查询数据集版本 {read_version}，调用 list_product_prices 时显式传入该 ID。"
+                 if read_version is not None else "")
         super().__init__(
             name="catalog",
-            system_prompt=CATALOG_PROMPT,
-            tools=build_catalog_tools(user_id, session_uuid)
+            system_prompt=CATALOG_PROMPT + scope,
+            tools=build_catalog_tools(user_id, session_uuid, read_version=read_version)
             + build_interaction_tools("catalog")
             + build_knowledge_tools(user_id, session_uuid),
         )

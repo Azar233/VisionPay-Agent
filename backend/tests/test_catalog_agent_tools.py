@@ -108,3 +108,27 @@ def test_search_product_prices_keyword_filters_versions(price_data):
     assert result["matched_versions"] == 1
     assert result["groups"][0]["version"] == "v-current"
     assert result["groups"][0]["items"][0]["has_price"] is False
+
+
+def test_read_scope_cannot_fall_back_or_expand(price_data):
+    target = price_data["old"].id
+    current = price_data["current"].id
+    assert catalog_tools.price_query_version(f"只报数据集版本 #{target} 的可乐单价") == target
+    tools = {t.name: t for t in catalog_tools.build_catalog_tools(1, "session", read_version=target)}
+    assert "search_product_prices" not in tools
+    lookup = tools["list_product_prices"]
+    default = json.loads(lookup.invoke({}))
+    assert default["dataset_version_id"] == target and not default["is_default_scope"]
+    assert not json.loads(lookup.invoke({"keyword": "雪碧"}))["items"]
+    wrong = json.loads(lookup.invoke({"dataset_version_id": current}))
+    assert "error" in wrong and "items" not in wrong
+    assert _tool("search_product_prices")  # A new, unscoped request remains independent.
+
+
+@pytest.mark.parametrize("message", [
+    "比较版本42和当前版的售价", "查询版本2、5的价格", "跨数据集搜索版本4同名商品价格",
+    "把版本23的苹果改价", "按上轮版本报价", "模型版本3中的价格", "版本2.1的价格",
+    "版本9以外的价格", "旧版3不用了，查最新价格", "查版本1b的价格",
+])
+def test_no_implicit_price_scope_for_ambiguous_requests(message):
+    assert catalog_tools.price_query_version(message) is None
