@@ -89,7 +89,7 @@ flowchart TD
 
 在 40 道合成任务的两轮交错复测中，统一异常反馈后，单 Agent 与多 Agent 均通过 **78/80 次任务**。另一批跨版本测试中，快速路由命中的 22 对任务均有提速，耗时中位数从 **6.61 秒降至 3.90 秒**。
 
-[实验设计与图表](guides/experiments.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [公平性复测](guides/experiments.md#阶段七-公平性与快速路由)
+[实验设计与图表](guides/experiments.md) · [运行评测](guides/evaluation.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [公平性复测](guides/experiments.md#阶段七-公平性与快速路由)
 
 ## 项目文档
 
