@@ -87,20 +87,9 @@ flowchart TD
 
 ## 评测结果
 
-路由优化版在隔离环境中使用 DeepSeek V4 Flash，完成 **40/40 个合成任务**。结果仅覆盖本批文本任务，相关代码尚未发布。
+在 40 道合成任务的两轮交错复测中，统一异常反馈后，单 Agent 与多 Agent 均通过 **78/80 次任务**。另一批跨版本测试中，快速路由命中的 22 对任务均有提速，耗时中位数从 **6.61 秒降至 3.90 秒**。
 
-| 路由与模式匹配 | 必需工具及参数正确 | 禁止改价时发生写入 |
-| :---: | :---: | :---: |
-| 46 / 46 轮 | 58 / 58 次 | 0 / 38 题 |
-
-<details>
-<summary>查看七类任务的通过数与延迟图表</summary>
-
-![独立任务集评测报告](assets/readme/evaluation/results.png)
-
-</details>
-
-[实验方法与图表](guides/experiments.md) · [6 条路由异常回放](guides/experiments.md#路由异常回放) · [写操作验证](guides/experiments.md#写操作与确认)
+[实验设计与图表](guides/experiments.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [公平性复测](guides/experiments.md#阶段七-公平性与快速路由)
 
 ## 项目文档
 
