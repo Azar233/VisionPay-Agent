@@ -459,7 +459,7 @@ async def camera_detection_ws(websocket: WebSocket):
             _frame_sender(websocket, send_queue, stopped, frame_interval)
         )
 
-        frame_count = 0
+        scan_frame_count = 0
         last_snapshot: dict[str, Any] | None = None
         inference_stride = max(1, settings.CAMERA_INFERENCE_STRIDE)
 
@@ -473,9 +473,9 @@ async def camera_detection_ws(websocket: WebSocket):
             dropped_frames += max(0, sequence - last_sequence - 1)
             last_sequence = sequence
             last_frame_at = time.perf_counter()
-            frame_count += 1
-
             if reset_scan.is_set():
+                # 重扫与首次开流采用同一推理节奏，不改变发送端的连续帧号。
+                scan_frame_count = 0
                 registry = _new_registry()
                 newly_confirmed.clear()
                 last_snapshot = None
@@ -489,7 +489,8 @@ async def camera_detection_ws(websocket: WebSocket):
 
             # 跳帧推理：每隔 inference_stride 帧做一次真正的推理，
             # 中间帧复用最近一次推理结果，降低 GPU/CPU 压力。
-            should_infer = last_snapshot is None or (frame_count % inference_stride) == 0
+            scan_frame_count += 1
+            should_infer = last_snapshot is None or (scan_frame_count % inference_stride) == 0
 
             if should_infer:
                 raw_result = await run_in_threadpool(

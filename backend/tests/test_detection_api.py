@@ -280,21 +280,34 @@ def test_camera_websocket_instant_mode_pricing(client, monkeypatch):
         # 瞬时模式计价应基于当前帧，不传入累计轨迹列表
         assert finalize_calls[-1] is None
         websocket.send_json({"type": "close"})
-    import cv2
+
+
+def test_camera_reset_restarts_inference_and_pricing(client, monkeypatch):
+    import time
     from app.api import detection as detection_api
 
-    class FakeCapture:
-        def isOpened(self):
-            return True
+    # Hold frame four until the control loop receives reset. Its absolute frame
+    # number is even, so frame five would reuse a snapshot on the old schedule.
+    reset_received = threading.Event()
+    receive = detection_api.WebSocket.receive_json
 
-        def set(self, *_args):
-            return True
+    async def observe_control(socket, *args, **kwargs):
+        message = await receive(socket, *args, **kwargs)
+        if message.get("type") == "reset_scan":
+            reset_received.set()
+        return message
 
-        def read(self):
-            return True, object()
+    def latest(self, previous, timeout):
+        if previous == 3:
+            assert reset_received.wait(timeout=5)
+        return previous + 1, object(), time.perf_counter()
 
-        def release(self):
-            return None
+    monkeypatch.setattr(detection_api.settings, "CAMERA_INFERENCE_STRIDE", 2)
+    monkeypatch.setattr(detection_api.settings, "CAMERA_STABILITY_MIN_HITS", 2)
+    monkeypatch.setattr(detection_api.WebSocket, "receive_json", observe_control)
+    monkeypatch.setattr(detection_api, "_open_camera_capture", lambda url: object())
+    monkeypatch.setattr(detection_api._LatestCameraFrame, "start", lambda self: None)
+    monkeypatch.setattr(detection_api._LatestCameraFrame, "latest", latest)
 
     tracked = [
         {
@@ -307,7 +320,6 @@ def test_camera_websocket_instant_mode_pricing(client, monkeypatch):
     ]
 
     monkeypatch.setattr(detection_api, "configured_ip_webcam_url", lambda: "http://192.168.1.109:8080/video")
-    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: FakeCapture())
     monkeypatch.setattr(
         detection_api.detection_service,
         "prepare_realtime_model",
@@ -327,7 +339,7 @@ def test_camera_websocket_instant_mode_pricing(client, monkeypatch):
             "object_count": 0,
             "class_counts": {},
             "inference_time_ms": 12.5,
-            "price_summary": {"total_price": 0, "items": []},
+            "price_summary": {"total_price": 3.5 * len(_kwargs["price_detections"]), "items": []},
         },
     )
 
@@ -355,9 +367,13 @@ def test_camera_websocket_instant_mode_pricing(client, monkeypatch):
         # 清空重扫：累计归零，当前画面内的轨迹重新进入确认流程。
         websocket.send_json({"type": "reset_scan"})
         reset_frame = websocket.receive_json()
+        assert reset_frame["frame_count"] == third["frame_count"] + 1
         assert reset_frame["scan_total_objects"] == 0
+        assert reset_frame["price_summary"]["total_price"] == 0
         reconfirmed = websocket.receive_json()
         assert reconfirmed["scan_total_objects"] == 1
+        assert reconfirmed["new_confirmed"][0]["track_id"] == 7
+        assert reconfirmed["price_summary"]["total_price"] == 3.5
         websocket.send_json({"type": "close"})
 
 
@@ -888,6 +904,9 @@ def test_empty_draft_is_not_listed_until_first_message(client):
 
 
 def test_chat_stream_emits_chunks_and_persists_full_reply(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.agent.routing import AgentRouter, RouteDecision
     from app.api import chat as chat_api
 
     headers = _auth_headers(client)
@@ -904,6 +923,9 @@ def test_chat_stream_emits_chunks_and_persists_full_reply(client, monkeypatch):
             yield {"type": "text_chunk", "content": "好"}
 
     monkeypatch.setattr(chat_api, "DetectionAgent", FakeAgent)
+    monkeypatch.setattr(AgentRouter, "route_llm", AsyncMock(
+        return_value=RouteDecision.single("detection", "llm", 1.0, "test"),
+    ))
     monkeypatch.setattr(chat_api.settings, "DEEPSEEK_API_KEY", "test-key")
     response = client.post(
         "/api/chat/stream",

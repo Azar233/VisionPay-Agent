@@ -1,55 +1,35 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
 from app.database.session import Base, get_db
-import os
-
-# 测试数据库
-TEST_DATABASE_URL = "sqlite:///./test.db"
-
-test_engine = create_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},  # SQLite 特有参数
-)
-
-TestSessionLocal = sessionmaker(
-    autocommit=False,
-    autoflush=False,
-    bind=test_engine,
-)
-
-
-def override_get_db():
-    """覆盖 FastAPI 的 get_db 依赖,使用测试数据库"""
-    db = TestSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-# 导入所有模型(确保 Base.metadata 包含所有表定义)
-# 注意：你需要确保你有 app.entity.db_models，如果没有请调整路径
-from app.entity import db_models  # noqa: E402, F401
-from main import app  # noqa: E402
-
-# 覆盖依赖
-app.dependency_overrides[get_db] = override_get_db
+from app.entity import db_models  # noqa: F401 - register all tables on Base.metadata
+from main import app
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_test_database():
-    """创建测试数据库表(所有测试共享)"""
-    Base.metadata.create_all(bind=test_engine)
-    yield
-    # 测试结束后清理
-    Base.metadata.drop_all(bind=test_engine)
-    # 显式释放连接池，解除对 SQLite 文件的占用
-    test_engine.dispose()
+def test_sessions():
+    """同一进程的 API 和夹具共用数据库，并发 pytest 进程各自隔离。"""
+    with TemporaryDirectory(prefix="visionpay-tests-") as directory:
+        path = Path(directory) / "test.db"
+        engine = create_engine(f"sqlite:///{path.as_posix()}", connect_args={"check_same_thread": False})
+        sessions = sessionmaker(bind=engine, autoflush=False)
 
-    if os.path.exists("./test.db"):
-        os.remove("./test.db")
+        def override_get_db():
+            with sessions() as db:
+                yield db
+
+        Base.metadata.create_all(bind=engine)
+        app.dependency_overrides[get_db] = override_get_db
+        try:
+            yield sessions
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            engine.dispose()
 
 
 @pytest.fixture
@@ -59,9 +39,9 @@ def client():
 
 
 @pytest.fixture
-def db_session():
+def db_session(test_sessions):
     """提供独立的数据库会话"""
-    session = TestSessionLocal()
+    session = test_sessions()
     try:
         yield session
     finally:
