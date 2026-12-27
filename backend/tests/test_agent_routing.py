@@ -578,3 +578,33 @@ async def test_scoped_read_skips_only_fresh_planning(monkeypatch, message, agent
         assert (await o.aroute(message, **kw)).method == "llm"
     monkeypatch.setattr(settings, "AGENT_ROUTING_MODE", "embedding_only")
     assert (await o.aroute(message)).method != "fast_read"
+
+
+@pytest.mark.parametrize("message", [
+    "沿用它。黑芝麻糊只取这个编号对应的商品名和价格，不看同名项。",
+    "给我豆浆的类别名及零售单价",
+    "沿用刚才的版本，输出巧克力的 class_name 和售价",
+    "只需苹果的商品名称与现价",
+])
+def test_price_fields_are_not_sample_inputs(message):
+    router = AgentRouter()
+    for active in (None, "dataset"):
+        context = dict(preferred_agent="dataset", active_workflow_agent=active)
+        assert router.deterministic_safety(message, **context) is None
+        assert router.route(message, **context).agent == "catalog"
+
+
+@pytest.mark.parametrize("message", [
+    "商品名称：柠檬片，类别英文名 lemon，单价 8.5 元",
+    "train_existing，商品名苹果，价格3元",
+    "类别名：果汁，class_name: juice",
+    "商品名是青梅干",
+])
+def test_sample_values_preserve_dataset_workflow(message):
+    context = dict(preferred_agent="dataset", active_workflow_agent="dataset")
+    decision = AgentRouter().deterministic_safety(message, **context)
+    assert decision and decision.agent == "dataset"
+
+
+def test_previous_dataset_alone_cannot_start_sample_form():
+    assert AgentRouter().deterministic_safety("只展示商品名", preferred_agent="dataset") is None

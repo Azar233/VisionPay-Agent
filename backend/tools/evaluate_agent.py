@@ -27,7 +27,8 @@ HOLDOUT = CASES.with_name("agent_holdout.json")
 SOURCES = {"dev": CASES, "test": CASES, "holdout": HOLDOUT,
            "validation": CASES.with_name("agent_validation.json"),
            "challenge": CASES.with_name("agent_challenge.json"),
-           "scope": CASES.with_name("agent_scope.json")}
+           "scope": CASES.with_name("agent_scope.json"),
+           "followup": CASES.with_name("agent_followup.json")}
 
 
 class Usage(BaseCallbackHandler):

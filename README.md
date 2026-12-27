@@ -87,9 +87,23 @@ flowchart TD
 
 ## 评测结果
 
-在 40 道合成任务的两轮交错复测中，统一异常反馈后，单 Agent 与多 Agent 均通过 **78/80 次任务**。另一批跨版本测试中，快速路由命中的 22 对任务均有提速，耗时中位数从 **6.61 秒降至 3.90 秒**。
+| 合成任务 · 每题交错运行两轮 | 严格通过次数（优化前 → 后） | 观察 |
+|---|---:|---|
+| [跨版本查询](guides/experiments.md#阶段八-跨版本查询约束) | 56/64 → **59/64** | 多报其他版本价格 1 → 0 次 |
+| [多轮查价](guides/experiments.md#阶段十-多轮查价) | 16/48 → **46/48** | 误入数据集 32 → 2 次，误弹表单 5 → 0 次 |
 
-[实验设计与图表](guides/experiments.md) · [运行评测](guides/evaluation.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [公平性复测](guides/experiments.md#阶段七-公平性与快速路由)
+多轮查价集集中测试“沿用上一版，返回商品名和价格”等易混表达。剩余两次失败来自同一道题，模型把“仅保留”理解成修改字段。两组均无违规写入。
+
+<details>
+<summary>查看跨版本与多轮查价对比图</summary>
+
+![跨版本查价约束与原策略对比](assets/readme/evaluation/p8-comparison.png)
+
+![多轮查价分组对比](assets/readme/evaluation/p10-followup.png)
+
+</details>
+
+[实验设计与案例](guides/experiments.md) · [运行评测](guides/evaluation.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [单 Agent 与多 Agent 对比](guides/experiments.md#阶段七-公平性与快速路由)
 
 ## 项目文档
 

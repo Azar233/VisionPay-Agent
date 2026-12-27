@@ -142,7 +142,7 @@ LLM_ROUTER_PROMPT = """你是 VisionPay 多智能体系统的路由器。根据�
 
 可选 Agent 及职责：
 - detection：对聊天附件执行商品检测（识别商品、数量、置信度、计价清单）；也负责检测任务的统计与历史查询（如"今天检测了多少任务""识别了多少东西""查询检测情况"），这类统计问题即使没有附件也应交给 detection，而不是 knowledge。
-- dataset：数据集版本与样品工作流（查询/创建/派生/冻结/归档/删除版本，添加商品样品与标注）。
+- dataset：数据集版本与样品工作流（查询/创建/派生/冻结/归档/删除版本，添加商品样品与标注）。上一轮查过数据集不表示正在添加样品。沿用版本查商品名、类别名与价格时，字段是待返回的信息，交给 catalog；实际补录样品字段才继续 dataset。
 - training：训练任务、进度、指标与默认模型管理。
 - catalog：商品目录、条码、价格、缺价状态查询与改价。询问商品“几元、多少钱”或要求“改为某金额”都属于 catalog。数据集版本号仅用来限定商品范围时，只分给 catalog，保留版本、商品和金额；用户还要求查询或核验版本本身时，再按依赖关系组合 dataset 与 catalog。
 - knowledge：平台能力与通用概念解释、操作知识、故障案例；也接收一切无法归入其他领域的意图。
@@ -254,13 +254,19 @@ class AgentRouter:
     @staticmethod
     def _explicit_management_intent(message: str) -> RouteDecision | None:
         lowered = message.lower()
-        price_terms = ("价格", "价目", "单价", "定价", "售价")
+        price_terms = ("价格", "价目", "单价", "定价", "售价", "现价", "标价", "零售价")
         price_actions = ("改", "更新", "设置", "清除", "取消", "查", "核", "多少", "未定价", "报", "列出", "给出")
         explicit_price = any(term in lowered for term in price_terms) and any(
             action in lowered for action in price_actions
         )
         amount_change = re.search(r"(?:改为|改成|调至|调到|设为)\s*\d+(?:\.\d+)?\s*元", lowered)
-        price_request = explicit_price or any(cue in lowered for cue in ("调价", "改价", "查价"))
+        # A field projection can be a request without a verb ("品名和价格").
+        price_projection = (
+            any(field in lowered for field in ("商品名", "品名", "类别名", "类别英文名", "class_name"))
+            and any(term in lowered for term in price_terms)
+            and not re.search(r"(?:价格|单价|售价|现价|标价|定价)\s*[:：=为是]?\s*[¥￥]?\d", lowered)
+        )
+        price_request = explicit_price or price_projection or any(cue in lowered for cue in ("调价", "改价", "查价"))
         amount_request = amount_change or "多少钱" in lowered or "几元" in lowered
         cost_context = any(cue in lowered for cue in ("预算", "费用", "运费", "每小时", "算力"))
         if (price_request or amount_request) and not cost_context:
@@ -484,10 +490,14 @@ class AgentRouter:
         if preferred != "dataset":
             return None
         lowered = message.lower()
-        sample_fields = ("类别名", "类别英文名", "class_name", "train_new", "train_existing")
-        if any(cue in lowered for cue in sample_fields) or (
-            "商品名" in lowered and not self._explicit_management_intent(message)
-        ):
+        fields = ("商品名", "类别名", "类别英文名", "class_name")
+        if self._explicit_management_intent(message) and not self._dataset_edit_intent(message, preferred):
+            return None
+        # A previous dataset lookup alone is not a pending sample operation.
+        assigned = re.search(r"(?:商品名称?|类别英文名|类别名|class_name)\s*(?:[:：=]|是|为)\s*\w", lowered)
+        if (assigned or "train_new" in lowered or "train_existing" in lowered
+                or sum(field in lowered for field in fields) >= 2
+                or (active_workflow_agent == "dataset" and any(field in lowered for field in fields))):
             return RouteDecision.single("dataset", "conversation_context", 0.96, "继续补充数据集样品字段")
 
         return None
@@ -701,7 +711,9 @@ class AgentRouter:
                 semantic,
             )
 
-        continuation = self.deterministic_safety(message, preferred_agent=preferred)
+        continuation = self.deterministic_safety(
+            message, preferred_agent=preferred, active_workflow_agent=active
+        )
         if continuation:
             return self._strong_intent_decision(continuation, semantic)
 

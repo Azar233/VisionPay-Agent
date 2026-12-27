@@ -52,8 +52,9 @@ python -m tools.run_agent_pairs --split challenge --baseline no-fast --seed 701
 | [validation](../backend/evaluation/agent_validation.json) | 40 | 结构化路由验证与架构复测 |
 | [challenge](../backend/evaluation/agent_challenge.json) | 32 | 跨版本同名、不同价格、确认与故障场景 |
 | [scope](../backend/evaluation/agent_scope.json) | 32 | 限定版本的单品、多轮、并行和依赖查询 |
+| [followup](../backend/evaluation/agent_followup.json) | 24 | 先确认版本，再查同名商品的价格，含商品名和类别字段干扰 |
 
-后四套仅支持付费模式。可用 `python -m tools.evaluate_agent --live --split scope --case scope-single-1` 验证一题。跨版本题会检查同名商品是否被误改。限定版本的回答出现另一版本价格时，即使目标价格正确也会扣分。以上都是合成数据，已用于开发复核的题目不宜继续作为新盲测集。
+后五套仅支持付费模式。用 `python -m tools.evaluate_agent --live --split followup` 运行当前版本的整套多轮查价题。可用 `python -m tools.evaluate_agent --live --split scope --case scope-single-1` 验证一题。跨版本题会检查同名商品是否被误改。限定版本的回答出现另一版本价格时，即使目标价格正确也会扣分。以上都是合成数据，已用于开发复核的题目不宜继续作为新盲测集。
 
 原始报告可能包含模型回复、路由文本与工具参数。请保留在本地忽略目录，公开结果只使用核对过的汇总数据。
 
