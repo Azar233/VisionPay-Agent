@@ -88,6 +88,7 @@ class MultiAgentOrchestrator:
         self.detection_agent_factory = detection_agent_factory
         self.router = AgentRouter()
         self.catalog_read_version = catalog_read_version
+        self.choose_price_version = False
 
     def route(
         self,
@@ -187,7 +188,8 @@ class MultiAgentOrchestrator:
         if agent == "training":
             return TrainingAgent(**kwargs)
         if agent == "catalog":
-            return CatalogAgent(**kwargs, read_version=self.catalog_read_version)
+            return CatalogAgent(**kwargs, read_version=self.catalog_read_version,
+                                choose_version=self.choose_price_version)
         return KnowledgeAgent(**kwargs)
 
     def _agent_stream(

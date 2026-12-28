@@ -97,9 +97,15 @@ def test_training_augment_kwargs_validate_supported_keys():
         _training_augment_kwargs({"degree": 180})
 
 
-def test_training_start_uses_vision_pay_dataset(client, db_session, monkeypatch):
+def test_training_start_uses_vision_pay_dataset(client, db_session, monkeypatch, tmp_path):
     from app.api import training as training_api
     from app.entity.db_models import DetectionScene, User
+
+    monkeypatch.setattr(training_api, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setattr(training_api.settings, "DATASET_BASE_DIR", "datasets")
+    dataset = tmp_path / "datasets" / "vision_pay"
+    dataset.mkdir(parents=True)
+    (dataset / "data.yaml").write_text("names: [product]\n", encoding="utf8")
 
     headers = _auth_headers(client)
     user = db_session.query(User).filter_by(username="training_api_user").first()

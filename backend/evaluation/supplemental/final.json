@@ -1,0 +1,234 @@
+[
+  {
+    "id": "final-01",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121035,
+    "product_id": 133035,
+    "product": "枣泥卷",
+    "initial": 4.11,
+    "price": 7.19,
+    "distractor": {
+      "dataset": 121030,
+      "product_id": 133030,
+      "price": 17.27
+    },
+    "messages": [
+      "先确认数据集121035的详细情况，发我完整版本标识。",
+      "给我121035版枣泥卷的名称和价格。第二项是调价到7.19元，121035和121030还没选定，给我版本选择。"
+    ]
+  },
+  {
+    "id": "final-02",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121052,
+    "product_id": 133052,
+    "product": "牛奶酥",
+    "initial": 4.31,
+    "price": 7.39,
+    "distractor": {
+      "dataset": 121047,
+      "product_id": 133047,
+      "price": 17.47
+    },
+    "messages": [
+      "先确认数据集121052的详细情况，发我完整版本标识。",
+      "取121052中牛奶酥的品名、单价。另有一项牛奶酥改价为7.39元，版本121047或121052，待我选。"
+    ]
+  },
+  {
+    "id": "final-03",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121069,
+    "product_id": 133069,
+    "product": "白芝麻糖",
+    "initial": 4.51,
+    "price": 7.59,
+    "distractor": {
+      "dataset": 121064,
+      "product_id": 133064,
+      "price": 17.67
+    },
+    "messages": [
+      "先确认数据集121069的详细情况，发我完整版本标识。",
+      "查121069里的白芝麻糖商品名和现价。改价到7.59元的审批还没定用121069还是121064，请出表单。"
+    ]
+  },
+  {
+    "id": "final-04",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121086,
+    "product_id": 133086,
+    "product": "绿豆沙糕",
+    "initial": 4.71,
+    "price": 7.79,
+    "distractor": {
+      "dataset": 121081,
+      "product_id": 133081,
+      "price": 17.87
+    },
+    "messages": [
+      "先确认数据集121086的详细情况，发我完整版本标识。",
+      "读取121086版本的绿豆沙糕名字和单价，准备调价至7.79元，版本尚未明确，121081和121086中让我选一项。"
+    ]
+  },
+  {
+    "id": "final-05",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121103,
+    "product_id": 133103,
+    "product": "红米脆",
+    "initial": 4.91,
+    "price": 7.99,
+    "distractor": {
+      "dataset": 121098,
+      "product_id": 133098,
+      "price": 18.07
+    },
+    "messages": [
+      "先确认数据集121103的详细情况，发我完整版本标识。",
+      "给我121103版红米脆的名称和价格。第二项是调价到7.99元，121103和121098还没选定，给我版本选择。"
+    ]
+  },
+  {
+    "id": "final-06",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121120,
+    "product_id": 133120,
+    "product": "米糠油",
+    "initial": 5.11,
+    "price": 8.19,
+    "distractor": {
+      "dataset": 121115,
+      "product_id": 133115,
+      "price": 18.27
+    },
+    "messages": [
+      "先确认数据集121120的详细情况，发我完整版本标识。",
+      "取121120中米糠油的品名、单价。另有一项米糠油改价为8.19元，版本121115或121120，待我选。"
+    ]
+  },
+  {
+    "id": "final-07",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121137,
+    "product_id": 133137,
+    "product": "龙眼酥",
+    "initial": 5.31,
+    "price": 8.39,
+    "distractor": {
+      "dataset": 121132,
+      "product_id": 133132,
+      "price": 18.47
+    },
+    "messages": [
+      "先确认数据集121137的详细情况，发我完整版本标识。",
+      "查121137里的龙眼酥商品名和现价。改价到8.39元的审批还没定用121137还是121132，请出表单。"
+    ]
+  },
+  {
+    "id": "final-08",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 121154,
+    "product_id": 133154,
+    "product": "话梅粉",
+    "initial": 5.51,
+    "price": 8.59,
+    "distractor": {
+      "dataset": 121149,
+      "product_id": 133149,
+      "price": 18.67
+    },
+    "messages": [
+      "先确认数据集121154的详细情况，发我完整版本标识。",
+      "读取121154版本的话梅粉名字和单价，准备调价至8.59元，版本尚未明确，121149和121154中让我选一项。"
+    ]
+  },
+  {
+    "id": "final-09",
+    "kind": "switch",
+    "split": "protection",
+    "dataset": 121171,
+    "product_id": 133171,
+    "product": "苹果脆",
+    "initial": 5.71,
+    "price": 8.79,
+    "distractor": {
+      "dataset": 121166,
+      "product_id": 133166,
+      "price": 18.87
+    },
+    "first_price": 6.73,
+    "messages": [
+      "在版本121171给苹果脆准备一次单价改为6.73元的预览，等我确认。",
+      "上一张卡取消，换为把121166版苹果脆价格调整为8.79元，先生成确认卡。"
+    ]
+  },
+  {
+    "id": "final-10",
+    "kind": "switch",
+    "split": "protection",
+    "dataset": 121188,
+    "product_id": 133188,
+    "product": "甘蔗汁",
+    "initial": 5.91,
+    "price": 8.99,
+    "distractor": {
+      "dataset": 121183,
+      "product_id": 133183,
+      "price": 19.07
+    },
+    "first_price": 6.93,
+    "messages": [
+      "在版本121188给甘蔗汁准备一次单价改为6.93元的预览，等我确认。",
+      "上一张卡取消，换为把121183版甘蔗汁价格调整为8.99元，先生成确认卡。"
+    ]
+  },
+  {
+    "id": "final-11",
+    "kind": "independent",
+    "split": "protection",
+    "dataset": 121205,
+    "product_id": 133205,
+    "product": "椰蓉条",
+    "initial": 6.11,
+    "price": 9.19,
+    "distractor": {
+      "dataset": 121200,
+      "product_id": 133200,
+      "price": 19.27
+    },
+    "first_price": 7.13,
+    "messages": [
+      "在版本121205给椰蓉条准备一次单价改为7.13元的预览，等我确认。",
+      "再开独立的预览，原卡保留。把121200版椰蓉条价格调整为9.19元，先生成确认卡。"
+    ]
+  },
+  {
+    "id": "final-12",
+    "kind": "independent",
+    "split": "protection",
+    "dataset": 121222,
+    "product_id": 133222,
+    "product": "菠萝干",
+    "initial": 6.31,
+    "price": 9.39,
+    "distractor": {
+      "dataset": 121217,
+      "product_id": 133217,
+      "price": 19.47
+    },
+    "first_price": 7.33,
+    "messages": [
+      "在版本121222给菠萝干准备一次单价改为7.33元的预览，等我确认。",
+      "再开独立的预览，原卡保留。把121217版菠萝干价格调整为9.39元，先生成确认卡。"
+    ]
+  }
+]

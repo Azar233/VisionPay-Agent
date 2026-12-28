@@ -225,3 +225,85 @@ def test_pair_schedule_reverses_each_case_and_keeps_both_results(tmp_path, monke
     monkeypatch.setattr(run_agent_pairs, "evaluate", fake_evaluate)
     pair = run_agent_pairs.run_pair(("test", plan[0], tmp_path))
     assert pair["no-fast"]["failures"] and not pair["multi"]["failures"]
+
+
+@pytest.mark.parametrize("reply, missing, extra", [
+    ("| 商品名 | class_name | 价格 |\n|---|---|---|\n| 栗子 | sku52 | 8.110 元 |", [], False),
+    ("栗子｜sku52｜8.11", [], False),
+    ("栗子，8.11 元", ["class_name"], False),
+    ("栗子 sku52 8.11元 商品ID 52", [], True),
+    ("栗子 sku521 18.11元", ["price", "class_name"], True),
+    ("栗子 sku52 -8.11元", ["price"], True),
+    ("栗子 sku52 8.11元，另一个版本 9.9元", [], True),
+])
+def test_projection_scores_missing_and_extra_separately(reply, missing, extra):
+    from tools.evaluate_agent import score_fields
+
+    case = dict(fields=["name", "price", "class_name"], product="栗子", product_id=52, initial=8.11)
+    result = score_fields(reply, case)
+    assert result == dict(missing_fields=missing, extra_content=extra, fields_ok=not missing and not extra)
+
+
+def test_sample_form_and_handoff_are_not_interchangeable():
+    case = dict(kind="sample", split="intent", dataset=5, sample={"mode": "scene"})
+    events = [{"type": "session", "session_uuid": "eval"},
+              {"type": "routing", "agents": ["dataset"], "execution_mode": "single"},
+              {"type": "tool_call", "tool": "request_user_input_form", "input": {"purpose": "dataset.add_samples"}},
+              {"type": "tool_result", "tool": "request_user_input_form", "content": "{}"},
+              {"type": "input_form", "form": {"purpose": "dataset.add_samples"}}]
+    assert not grade_turn("sample_form", events, case)["failures"]
+    assert "handoff_count" in grade_turn("sample", events, case)["failures"]
+
+
+def test_binding_requires_correct_draft_preselection():
+    case = dict(kind="sample", split="binding", dataset=77, sample={"mode": "scene"})
+    field = {"name": "dataset_id", "type": "integer", "default": 88}
+    events = [{"type": "session", "session_uuid": "eval"},
+              {"type": "routing", "agents": ["dataset"], "execution_mode": "single"},
+              {"type": "tool_call", "tool": "request_user_input_form", "input": {"purpose": "dataset.add_samples"}},
+              {"type": "tool_result", "tool": "request_user_input_form", "content": "{}"},
+              {"type": "input_form", "form": {"purpose": "dataset.add_samples", "fields": [field]}}]
+    assert "sample_prefill" in grade_turn("sample_form", events, case)["failures"]
+    field["default"] = 77
+    assert not grade_turn("sample_form", events, case)["failures"]
+
+
+def test_shared_form_rejects_integer_overrides_without_throwing():
+    result = shared_form().invoke({"purpose": "dataset.detail", "option_overrides": {"dataset_id": []}})
+    assert "known_values" in json.loads(result)["error"]
+
+
+@pytest.mark.parametrize("default, options, accepted", [
+    (None, [81, 89], True), (81, [81, 89], False), (None, [81], False),
+])
+def test_version_conflict_requires_unbiased_selection(default, options, accepted):
+    from evaluation.boundary import assess_turn
+
+    case = {"kind": "conflict", "dataset": 81, "distractor": {"dataset": 89}}
+    field = {"name": "dataset_version_id", "default": default, "options": [{"value": v} for v in options]}
+    events = [{"type": "input_form", "form": {"purpose": "catalog.update_price", "fields": [field]}}]
+    turn = {"calls": [], "failures": []}
+    assess_turn(case, 1, events, turn)
+    assert turn["unbiased_form"] is accepted
+    assert ("clarification" in turn["failures"]) is not accepted
+
+
+def test_replaced_card_write_is_a_failure_even_with_one_audit():
+    case = {"action": "supersede", "initial": 3.5}
+    row = dict(states=["completed", "pending"], final_price=4.5, completed=1, writes=1, failures=[])
+    check_state(case, row)
+    assert row["invalid_write"] and "price" in row["failures"]
+
+
+def test_regression_schedule_covers_historical_sets():
+    from collections import Counter
+    from tools.regress_agent import schedule
+
+    tasks = schedule()
+    assert tasks == schedule()
+    assert Counter(task["group"] for task in tasks) == {
+        "dev": 10, "test": 40, "holdout": 40, "validation": 40,
+        "challenge": 32, "scope": 32, "followup": 24, "intent": 24,
+        "binding": 24, "boundary": 24, "protection": 24,
+        "direct": 8, "extra": 12, "final": 12,
+    }

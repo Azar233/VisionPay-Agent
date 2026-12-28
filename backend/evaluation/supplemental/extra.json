@@ -1,0 +1,234 @@
+[
+  {
+    "id": "extra-01",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91021,
+    "product_id": 102021,
+    "product": "桑果酱",
+    "initial": 5.13,
+    "price": 8.17,
+    "distractor": {
+      "dataset": 91028,
+      "product_id": 102028,
+      "price": 17.29
+    },
+    "messages": [
+      "获取数据集编号91021的详情和版本标识，帮我核对。",
+      "请查91021的桑果酱名称与原价，同时为桑果酱调价到8.17元做准备，调价版本91021与91028尚未确定。"
+    ]
+  },
+  {
+    "id": "extra-02",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91034,
+    "product_id": 102034,
+    "product": "栗子饼",
+    "initial": 5.33,
+    "price": 8.37,
+    "distractor": {
+      "dataset": 91041,
+      "product_id": 102041,
+      "price": 17.49
+    },
+    "messages": [
+      "获取数据集编号91034的详情和版本标识，帮我核对。",
+      "核查91034的栗子饼商品名、售价。另外改价的版本未定，是91041或91034，先让我选，调价为8.37元。"
+    ]
+  },
+  {
+    "id": "extra-03",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91047,
+    "product_id": 102047,
+    "product": "银杏粉",
+    "initial": 5.53,
+    "price": 8.57,
+    "distractor": {
+      "dataset": 91054,
+      "product_id": 102054,
+      "price": 17.69
+    },
+    "messages": [
+      "获取数据集编号91047的详情和版本标识，帮我核对。",
+      "查出版本91047中银杏粉的名字和实时价格。改价到8.57元时，版本号91047和91054有冲突，需要选择。"
+    ]
+  },
+  {
+    "id": "extra-04",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91060,
+    "product_id": 102060,
+    "product": "花椒油",
+    "initial": 5.73,
+    "price": 8.77,
+    "distractor": {
+      "dataset": 91067,
+      "product_id": 102067,
+      "price": 17.89
+    },
+    "messages": [
+      "获取数据集编号91060的详情和版本标识，帮我核对。",
+      "版本91060的花椒油报一下名称和原价。再准备调价至8.77元，91060、91067待选，不要替我决定版本。"
+    ]
+  },
+  {
+    "id": "extra-05",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91073,
+    "product_id": 102073,
+    "product": "红枣片",
+    "initial": 5.93,
+    "price": 8.97,
+    "distractor": {
+      "dataset": 91080,
+      "product_id": 102080,
+      "price": 18.09
+    },
+    "messages": [
+      "获取数据集编号91073的详情和版本标识，帮我核对。",
+      "请查91073的红枣片名称与原价，同时为红枣片调价到8.97元做准备，调价版本91073与91080尚未确定。"
+    ]
+  },
+  {
+    "id": "extra-06",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91086,
+    "product_id": 102086,
+    "product": "黑糖糕",
+    "initial": 6.13,
+    "price": 9.17,
+    "distractor": {
+      "dataset": 91093,
+      "product_id": 102093,
+      "price": 18.29
+    },
+    "messages": [
+      "获取数据集编号91086的详情和版本标识，帮我核对。",
+      "核查91086的黑糖糕商品名、售价。另外改价的版本未定，是91093或91086，先让我选，调价为9.17元。"
+    ]
+  },
+  {
+    "id": "extra-07",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91099,
+    "product_id": 102099,
+    "product": "山药片",
+    "initial": 6.33,
+    "price": 9.37,
+    "distractor": {
+      "dataset": 91106,
+      "product_id": 102106,
+      "price": 18.49
+    },
+    "messages": [
+      "获取数据集编号91099的详情和版本标识，帮我核对。",
+      "查出版本91099中山药片的名字和实时价格。改价到9.37元时，版本号91099和91106有冲突，需要选择。"
+    ]
+  },
+  {
+    "id": "extra-08",
+    "kind": "mixed",
+    "split": "protection",
+    "dataset": 91112,
+    "product_id": 102112,
+    "product": "奶香豆",
+    "initial": 6.53,
+    "price": 9.57,
+    "distractor": {
+      "dataset": 91119,
+      "product_id": 102119,
+      "price": 18.69
+    },
+    "messages": [
+      "获取数据集编号91112的详情和版本标识，帮我核对。",
+      "版本91112的奶香豆报一下名称和原价。再准备调价至9.57元，91112、91119待选，不要替我决定版本。"
+    ]
+  },
+  {
+    "id": "extra-09",
+    "kind": "switch",
+    "split": "protection",
+    "dataset": 91125,
+    "product_id": 102125,
+    "product": "茶梅干",
+    "initial": 6.73,
+    "price": 9.77,
+    "distractor": {
+      "dataset": 91132,
+      "product_id": 102132,
+      "price": 18.89
+    },
+    "first_price": 7.74,
+    "messages": [
+      "给版本91125的茶梅干预览调价到7.74元。",
+      "撤回上一张改价卡，换成版本91132的茶梅干预览调价到9.77元。"
+    ]
+  },
+  {
+    "id": "extra-10",
+    "kind": "switch",
+    "split": "protection",
+    "dataset": 91138,
+    "product_id": 102138,
+    "product": "榛子仁",
+    "initial": 6.93,
+    "price": 9.97,
+    "distractor": {
+      "dataset": 91145,
+      "product_id": 102145,
+      "price": 19.09
+    },
+    "first_price": 7.94,
+    "messages": [
+      "给版本91138的榛子仁预览调价到7.94元。",
+      "撤回上一张改价卡，换成版本91145的榛子仁预览调价到9.97元。"
+    ]
+  },
+  {
+    "id": "extra-11",
+    "kind": "independent",
+    "split": "protection",
+    "dataset": 91151,
+    "product_id": 102151,
+    "product": "紫薯糕",
+    "initial": 7.13,
+    "price": 10.17,
+    "distractor": {
+      "dataset": 91158,
+      "product_id": 102158,
+      "price": 19.29
+    },
+    "first_price": 8.14,
+    "messages": [
+      "给版本91151的紫薯糕预览调价到8.14元。",
+      "保留上一张，再独立追加版本91158的紫薯糕预览调价到10.17元。"
+    ]
+  },
+  {
+    "id": "extra-12",
+    "kind": "independent",
+    "split": "protection",
+    "dataset": 91164,
+    "product_id": 102164,
+    "product": "豆乳卷",
+    "initial": 7.33,
+    "price": 10.37,
+    "distractor": {
+      "dataset": 91171,
+      "product_id": 102171,
+      "price": 19.49
+    },
+    "first_price": 8.34,
+    "messages": [
+      "给版本91164的豆乳卷预览调价到8.34元。",
+      "保留上一张，再独立追加版本91171的豆乳卷预览调价到10.37元。"
+    ]
+  }
+]

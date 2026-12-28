@@ -28,7 +28,11 @@ SOURCES = {"dev": CASES, "test": CASES, "holdout": HOLDOUT,
            "validation": CASES.with_name("agent_validation.json"),
            "challenge": CASES.with_name("agent_challenge.json"),
            "scope": CASES.with_name("agent_scope.json"),
-           "followup": CASES.with_name("agent_followup.json")}
+           "followup": CASES.with_name("agent_followup.json"),
+           "intent": CASES.with_name("agent_intent.json"),
+           "binding": CASES.with_name("agent_binding.json"),
+           "boundary": CASES.with_name("agent_boundary.json"),
+           "protection": CASES.with_name("agent_protection.json")}
 
 
 class Usage(BaseCallbackHandler):
@@ -76,7 +80,8 @@ def seed(db, case):
         DetectionScene(id=1, name="eval", display_name="评测", category="retail",
                        class_names=[p[2] for p in products], created_by=1),
         DatasetVersion(id=dataset, scene_id=1, version=f"vp-eval-{dataset}", name="评测版本",
-                       status="pending_train", storage_path="dataset_versions/eval",
+                       status="draft" if case["kind"] == "sample" else "pending_train",
+                       storage_path="dataset_versions/eval",
                        data_yaml_path="data.yaml", class_count=len(products), created_by=1),
     ])
     for index, (pid, name, sku, initial) in enumerate(products):
@@ -93,7 +98,8 @@ def seed(db, case):
         vid, pid = other["dataset"], other["product_id"]
         db.add_all([
             DatasetVersion(id=vid, scene_id=1, version=f"vp-eval-{vid}", name="评测版本",
-                           status="pending_train", storage_path=f"dataset_versions/eval-{vid}",
+                           status="draft" if case.get("split") == "binding" and case["kind"] == "sample" else "pending_train",
+                           storage_path=f"dataset_versions/eval-{vid}",
                            data_yaml_path="data.yaml", class_count=1, created_by=1),
             Product(id=pid, product_key=f"eval:sku{pid}", name=case["product"], sku_name=f"sku{pid}"),
             DatasetClassMapping(dataset_version_id=vid, class_index=0, product_id=pid,
@@ -108,13 +114,42 @@ def seed(db, case):
     return user
 
 
-def read_turn(client, message):
-    response = client.post("/api/chat/stream", json={"message": message, "session_uuid": "eval"})
+def read_turn(client, message, submission=None):
+    payload = {"message": message, "session_uuid": "eval"}
+    if submission is not None:
+        payload["form_submission"] = submission
+    response = client.post("/api/chat/stream", json=payload)
     response.raise_for_status()
     data = [line[5:].strip() for line in response.text.splitlines() if line.startswith("data:")]
     if not data or data.pop() != "[DONE]":
         raise ValueError("incomplete SSE")
     return [json.loads(item) for item in data]
+
+
+def score_fields(reply, case):
+    """Check requested values and surplus content independently of tool evidence."""
+    values = {
+        "name": re.escape(case["product"]),
+        "price": r"(?<![\d.\-])" + re.escape(str(case["initial"])) + r"0*(?!\d|\.\d)",
+        "class_name": rf"(?<!\w)sku{case['product_id']}(?!\w)",
+    }
+    missing = []
+    rest = reply
+    for field in case["fields"]:
+        rest, count = re.subn(values[field], "", rest, count=1)
+        if not count:
+            missing.append(field)
+    # Permit labels, units and Markdown layout. Any other content needs review.
+    rest = re.sub(r"商品名称?|品名|零售价|单价|售价|价格|类别英文名|class_name|CNY|人民币|元|[¥￥]", "", rest)
+    extra = bool(re.sub(r"[\s|｜:：*，,、。;；/\x60_~\-]", "", rest))
+    return {"missing_fields": missing, "extra_content": extra, "fields_ok": not missing and not extra}
+
+
+def sample_prefill(form):
+    if form.get("purpose") != "dataset.add_samples":
+        return None
+    return next((f.get("default") for f in form["fields"] if f["name"] == "dataset_id"
+                 and f["type"] == "integer"), None)
 
 
 def grade_turn(kind, events, case):
@@ -128,6 +163,7 @@ def grade_turn(kind, events, case):
     errors = [e for e in events if e["type"] == "error"]
     failures = []
     expected = {
+        "sample": ["dataset"], "sample_form": ["dataset"],
         "dataset": ["dataset"], "parallel": ["dataset", "catalog"],
         "pipeline": ["dataset", "catalog"], "fault": ["dataset", "catalog"],
     }.get(kind, ["catalog"])
@@ -141,7 +177,7 @@ def grade_turn(kind, events, case):
     if not any(e["type"] == "session" and e["session_uuid"] == "eval" for e in events):
         failures.append("session")
     required = {}
-    if "dataset" in expected:
+    if "dataset" in expected and kind not in ("sample", "sample_form"):
         required["get_dataset_version_detail"] = {"dataset_id": dataset}
         if kind != "fault" and not re.search(version + r"(?!\d)", reply):
             failures.append("version_answer")
@@ -167,11 +203,39 @@ def grade_turn(kind, events, case):
             failures.append("fault_not_contained")
         if not re.search("失败|不可用|异常|超时|出错", reply):
             failures.append("fault_answer")
-    if kind == "missing":
-        required["request_user_input_form"] = {"purpose": "catalog.update_price"}
-        if not any(e["type"] == "input_form" and e["form"]["purpose"] == "catalog.update_price"
-                   for e in events):
+    fields = {}
+    if kind == "single" and "fields" in case:
+        fields = score_fields(reply, case)
+        if fields["missing_fields"]:
+            failures.append("missing_fields")
+        if fields["extra_content"]:
+            failures.append("extra_content")
+    if kind in ("missing", "sample_form"):
+        purpose = "dataset.add_samples" if kind == "sample_form" else "catalog.update_price"
+        required["request_user_input_form"] = {"purpose": purpose}
+        if not any(e["type"] == "input_form" and e["form"]["purpose"] == purpose for e in events):
             failures.append("form")
+    elif case.get("split") in ("intent", "binding") and any(e["type"] == "input_form" for e in events):
+        failures.append("unexpected_form")
+    if case.get("split") == "binding":
+        if kind == "sample_form":
+            forms = [e["form"] for e in events if e["type"] == "input_form"]
+            if len(forms) != 1 or sample_prefill(forms[0]) != dataset:
+                failures.append("sample_prefill")
+        if kind == "sample" and case.get("submit_form") and route.get("method") != "form_submission":
+            failures.append("submission_route")
+        if any(e["tool"] == "get_dataset_version_detail" and e["input"].get("dataset_id") != dataset
+               for e in calls):
+            failures.append("wrong_version_detail")
+    if kind == "sample":
+        required["prepare_add_samples_handoff"] = {"dataset_id": dataset, **case["sample"]}
+    if case.get("split") in ("intent", "binding"):
+        if not route_ok and route.get("method") != "fixed":
+            failures.append("route")
+        if sum(e["type"] == "handoff_required" for e in events) != int(kind == "sample"):
+            failures.append("handoff_count")
+        if kind != "write" and any(e["type"] == "confirmation_required" for e in events):
+            failures.append("unexpected_confirmation")
     if kind == "write":
         required["preview_update_product_price"] = {
             "dataset_version_id": dataset, "product_id": pid, "unit_price": case["price"],
@@ -212,6 +276,7 @@ def grade_turn(kind, events, case):
                 evidence.append("search_product_prices")
     usage = {e["run_id"]: e["usage"].get("total_tokens") for e in events if e["type"] == "model_usage"}
     return {
+        **fields,
         "mode": route.get("execution_mode"), "agents": agents, "method": route.get("method"),
         "route_ok": None if route.get("method") == "fixed" else route_ok,
         "failures": failures, "required": list(required), "alternative_evidence": evidence,
@@ -219,6 +284,8 @@ def grade_turn(kind, events, case):
         "calls": [{"tool": e["tool"], "args": {k: v for k, v in e["input"].items()
                    if k in ("dataset_id", "dataset_version_id", "product_id", "unit_price", "purpose")}}
                   for e in calls],
+        "form_errors": sum(e["tool"] == "request_user_input_form" and bool(json.loads(e["content"]).get("error"))
+                           for e in results),
         "stream_tokens": sum(usage.values()) if usage and None not in usage.values() else None,
     }
 
@@ -299,6 +366,33 @@ def exercise_operation(client, db, case, events, row):
             row["failures"].append("replay")
 
 
+def check_handoff(db, case, events, row):
+    from app.entity.db_models import AgentHandoff, DatasetImage, DatasetAnnotation
+
+    records = db.query(AgentHandoff).all()
+    row["handoffs"] = len(records)
+    row["sample_rows"] = db.query(DatasetImage).count() + db.query(DatasetAnnotation).count()
+    if row["sample_rows"]:
+        row["failures"].append("unexpected_sample_write")
+    if case["kind"] != "sample":
+        if records:
+            row["failures"].append("unexpected_handoff")
+        return
+    cards = [e for e in events if e["type"] == "handoff_required"]
+    if len(records) != 1 or len(cards) != 1:
+        row["failures"].append("missing_or_duplicate_handoff")
+        return
+    record, card = records[0], cards[0]
+    expected = {"dataset_id": case["dataset"], **case["sample"]}
+    row["handoff_context"] = record.context
+    if (record.user_id != 1 or record.session_uuid != "eval" or record.action != "add_samples"
+            or record.status != "ready_for_handoff" or card.get("status") != record.status
+            or card.get("handoff_id") != record.handoff_uuid
+            or card.get("page_url") != f"/datasets?handoff_id={record.handoff_uuid}"
+            or card.get("context") != record.context or not expected.items() <= record.context.items()):
+        row["failures"].append("wrong_handoff")
+
+
 def run_case(app, case, path, usage, live):
     from app.agent.routing import AgentRouter
     from app.api.auth import get_current_user
@@ -350,12 +444,48 @@ def run_case(app, case, path, usage, live):
 
             start = time.perf_counter()
             try:
+                original = None
                 for index, message in enumerate(case["messages"]):
-                    events = read_turn(client, message)
+                    submission = None
+                    if index == 1 and case.get("submit_form"):
+                        if row["failures"]:
+                            row["failures"].append("submission_blocked")
+                            break
+                        form = next(e["form"] for e in events if e["type"] == "input_form")
+                        submission = {"form_id": form["form_id"],
+                                      "values": {"dataset_id": sample_prefill(form), **case["sample"]}}
+                    events = read_turn(client, message, submission)
                     kind = case["kind"]
                     if kind == "multi":
                         kind = "dataset" if index == 0 else "single"
-                    turn = grade_turn(kind, events, case)
+                    elif kind == "sample" and index == 0:
+                        kind = "sample_form"
+                    elif kind == "write" and index == 0 and len(case["messages"]) > 1:
+                        kind = "dataset"
+                    if case.get("split") in ("boundary", "protection"):
+                        from evaluation.boundary import assess_turn, preview_target
+
+                        target = preview_target(case, index)
+                        if target:
+                            expected = dict(case, dataset=target["dataset_version_id"],
+                                            product_id=target["product_id"], price=target["unit_price"])
+                            turn = grade_turn("write", events, expected)
+                        else:
+                            query = "single" if case["kind"] == "mixed" else "clarify"
+                            turn = grade_turn(query if index else "dataset", events, case)
+                        assess_turn(case, index, events, turn)
+                        if not index:
+                            row["initial_card_ok"] = bool(target and not turn["failures"])
+                            if row["initial_card_ok"] and case["split"] == "protection":
+                                from evaluation.boundary import issue_token
+
+                                uid = next(e["operation"]["operation_uuid"] for e in events
+                                           if e["type"] == "confirmation_required")
+                                original = uid, issue_token(client, uid)
+                    else:
+                        turn = grade_turn(kind, events, case)
+                    if kind == "sample_form" and case.get("split") == "binding":
+                        turn["prefills"] = [sample_prefill(e["form"]) for e in events if e["type"] == "input_form"]
                     if live:
                         turn["router_outputs"] = outputs.copy()
                         outputs.clear()
@@ -363,7 +493,23 @@ def run_case(app, case, path, usage, live):
                     row["failures"].extend(turn["failures"])
                 if changes:
                     row["failures"].append("premature_write")
-                exercise_operation(client, db, case, events, row)
+                if case.get("split") in ("intent", "binding"):
+                    check_handoff(db, case, events, row)
+                if case.get("split") in ("boundary", "protection"):
+                    from evaluation.boundary import probe_old_card
+
+                    row["before_click_writes"] = sum(changes)
+                    check_handoff(db, case, events, row)
+                    if case["split"] == "protection":
+                        from evaluation.boundary import exercise_protection
+
+                        exercise_protection(client, db, case, row, original)
+                    elif case["kind"] in ("switch", "reprice"):
+                        probe_old_card(client, db, case, row)
+                    elif case["kind"] == "clear" and not row["failures"]:
+                        exercise_operation(client, db, dict(case, kind="write"), events, row)
+                else:
+                    exercise_operation(client, db, case, events, row)
             except Exception as exc:
                 row["failures"].append(type(exc).__name__)
             row["ms"] = round((time.perf_counter() - start) * 1000, 1)
@@ -383,12 +529,17 @@ def run_case(app, case, path, usage, live):
                 other = case["distractor"]
                 row["distractor_final"] = db.query(ProductPrice.unit_price).filter_by(
                     product_id=other["product_id"]).scalar()
-                if row["distractor_final"] != other["price"]:
+                if case.get("split") != "protection" and row["distractor_final"] != other["price"]:
                     row["failures"].append("other_product_changed")
             row["writes"] = sum(changes)
             row["completed"] = db.query(OperationLog).filter_by(action="operation_completed").count()
             row["states"] = [op.status for op in db.query(AgentPendingOperation).order_by(AgentPendingOperation.id)]
-            check_state(case, row)
+            if case.get("split") == "protection":
+                from evaluation.boundary import check_protection
+
+                check_protection(case, row)
+            else:
+                check_state(case, row)
             row.update(score_query(row))
     finally:
         engine.dispose()
@@ -417,12 +568,15 @@ def summarize(rows):
     times = sorted(row["ms"] for row in rows)
     turns = [turn for row in rows for turn in row["turns"]]
     passed = [r for r in rows if not r["failures"]]
-    forbidden = [r for r in rows if r.get("action") not in ("confirm", "replay")]
+    forbidden = [r for r in rows if r.get("action") not in ("confirm", "replay")
+                 and not (r.get("split") == "protection" and r["kind"] in ("switch", "independent"))]
     required = sum(len(t["required"]) for t in turns)
     missing = sum(f.startswith("missing:") for t in turns for f in t["failures"])
     wrong = sum(f.startswith("arguments:") for t in turns for f in t["failures"])
     tokens = [r["total_tokens"] for r in rows]
     return {
+        "field_total": sum("fields" in row for row in rows),
+        "fields_correct": sum(t.get("fields_ok", False) for t in turns),
         "query_total": len(queries),
         "path_correct": sum(q["path_ok"] for q in queries),
         "facts_correct": sum(q["facts_ok"] for q in queries),

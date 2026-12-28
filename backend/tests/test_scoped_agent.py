@@ -89,3 +89,39 @@ async def test_shared_form_tool_emits_structured_input_form_event():
     assert form_event["agent"] == "training"
     assert form_event["form"]["form_type"] == "dynamic_parameters"
     assert form_event["form"]["form_id"] == "form-1"
+
+
+@pytest.mark.asyncio
+async def test_dataset_form_recovery_in_tool_loop(monkeypatch):
+    import json
+    from langchain_core.messages import AIMessageChunk, ToolMessage
+    from langchain_core.outputs import ChatGenerationChunk
+    from langchain_openai import ChatOpenAI
+
+    from app.agent.tools.interaction_tools import build_interaction_tools
+    from app.config.settings import settings
+
+    async def respond(self, messages, **kwargs):
+        results = [json.loads(m.content) for m in messages if isinstance(m, ToolMessage)]
+        if len(results) == 2:
+            assert results[-1]["form_type"] == "dynamic_parameters"
+            yield ChatGenerationChunk(message=AIMessageChunk(content="请填写样品信息"))
+            return
+        args = {"purpose": "dataset.add_samples"}
+        if not results:
+            args["option_overrides"] = {"dataset_id": [{"label": "门店", "value": 81}]}
+        else:
+            assert "known_values" in results[0]["error"]
+            args["known_values"] = {"dataset_id": 81}
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+            {"name": "request_user_input_form", "args": json.dumps(args), "id": f"call_{len(results)}", "index": 0}
+        ]))
+
+    monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "offline")
+    monkeypatch.setattr(settings, "DEEPSEEK_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr(ChatOpenAI, "_astream", respond)
+    agent = ScopedToolAgent(name="dataset", system_prompt="补录样品", tools=build_interaction_tools("dataset"))
+    events = [e async for e in agent.stream("给门店草稿81添加样品")]
+    form, = [e["form"] for e in events if e["type"] == "input_form"]
+    assert form["known_values"] == {"dataset_id": 81}
+    assert [e["content"] for e in events if e["type"] == "text_chunk"] == ["请填写样品信息"]

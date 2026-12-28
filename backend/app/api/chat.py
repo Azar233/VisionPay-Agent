@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import MultiAgentOrchestrator
 from app.agent.tools.catalog_tools import price_query_version
+from app.agent.price_intent import needs_price_choice, price_choice_form, withdraw_price_card
 from app.agent.detection_agent import DetectionAgent
 from app.agent.routing import AGENT_NAMES, RouteDecision
 from app.agent.tools.interaction_tools import validate_form_submission
@@ -340,6 +341,12 @@ async def chat_stream(
         detection_agent_factory=DetectionAgent,
         catalog_read_version=None if form_submission or attachment_paths else price_query_version(message),
     )
+    withdrawal = None
+    choose_version = False
+    if not form_submission and not attachment_paths:
+        choose_version = needs_price_choice(message)
+        orchestrator.choose_price_version = choose_version
+        withdrawal = withdraw_price_card(db, session, message)
     agent_message = message
     if form_submission and form_definition:
         agent_message += "\n\n[系统校验通过的结构化表单提交]\n" + json.dumps(
@@ -391,6 +398,7 @@ async def chat_stream(
         tool_events: list[dict] = []
         handoff = None
         input_form = None
+        price_form = None
         confirmation = None
         confirmations: list[dict] = []
         knowledge_sources = None
@@ -399,6 +407,12 @@ async def chat_stream(
         started_at = time.perf_counter()
         yield f"data: {json.dumps({'type': 'session', 'session_uuid': session_uuid})}\n\n"
         try:
+            if withdrawal:
+                assistant_content = withdrawal[1]
+                yield f"data: {json.dumps({'type': 'text_chunk', 'content': assistant_content}, ensure_ascii=False)}\n\n"
+                if not withdrawal[0]:
+                    yield "data: [DONE]\n\n"
+                    return
             async for event in orchestrator.stream(
                 agent_message,
                 attachment_paths,
@@ -406,6 +420,8 @@ async def chat_stream(
                 decision=decision,
             ):
                 if event.get("type") == "text_chunk":
+                    if withdrawal:
+                        continue
                     assistant_content += event.get("content", "")
                 elif event.get("type") == "detection_result":
                     result = event.get("result")
@@ -443,6 +459,10 @@ async def chat_stream(
                         "context": event.get("context") or {},
                     }
                 elif event.get("type") == "input_form":
+                    if choose_version and (event.get("form") or {}).get("purpose") == "catalog.update_price":
+                        # A planner may correct its first form. Publish only the final version.
+                        price_form = event["form"]
+                        continue
                     input_form = event.get("form") or None
                 elif event.get("type") == "confirmation_required":
                     raw_operation = event.get("operation") or {}
@@ -460,6 +480,14 @@ async def chat_stream(
                         if key not in {"type", "agent"}
                     }
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            if choose_version and not input_form and not confirmations and "catalog" in decision.agents:
+                input_form = price_form or await price_choice_form(message)
+                event = {"type": "input_form", "agent": "catalog", "form": input_form, "source": "version_choice"}
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            if withdrawal and (confirmations or input_form):
+                suffix = "新预览尚未执行，请核对下方确认卡。" if confirmations else "请填写下方表单。"
+                assistant_content += suffix
+                yield f"data: {json.dumps({'type': 'text_chunk', 'content': suffix}, ensure_ascii=False)}\n\n"
         except Exception as exc:
             logger.error("DeepSeek Agent 流式请求失败: %s", exc, exc_info=True)
             error_text = f"Agent 处理失败: {exc}"

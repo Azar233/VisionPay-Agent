@@ -120,7 +120,14 @@ class RequestUserInputFormArgs(BaseModel):
         return self
 
 
-def build_interaction_tools(agent_name: str) -> list:
+# Let the planner correct schema errors without emitting a form or exposing inputs.
+FORM_VALIDATION_ERROR = json_text({
+    "error": "表单参数无效。请核对 purpose，预填值放入 known_values。dataset_id 是整数，"
+             "不要覆盖其选项。option_overrides 仅用于下拉选择字段。目标已明确时直接使用业务工具。",
+})
+
+
+def build_interaction_tools(agent_name: str, *, choose_version: bool = False) -> list:
     def request_user_input_form(
         purpose: FormPurpose,
         known_values: dict[str, Any] | None = None,
@@ -136,6 +143,10 @@ def build_interaction_tools(agent_name: str) -> list:
         )
         if request.purpose.split(".", 1)[0] != agent_name:
             raise ValueError(f"{agent_name} Agent 无权生成 {request.purpose} 表单")
+        if choose_version and request.purpose in ("catalog.update_price", "catalog.clear_price"):
+            for key in ("dataset_version_id", "product_id"):
+                request.known_values.pop(key, None)
+            request.option_overrides.pop("dataset_version_id", None)
         template = deepcopy(FORM_TEMPLATES[request.purpose])
         fields = []
         for raw_field in template.pop("fields"):
@@ -178,6 +189,7 @@ def build_interaction_tools(agent_name: str) -> list:
             request_user_input_form,
             name="request_user_input_form",
             args_schema=RequestUserInputFormArgs,
+            handle_validation_error=FORM_VALIDATION_ERROR,
         )
     ]
 

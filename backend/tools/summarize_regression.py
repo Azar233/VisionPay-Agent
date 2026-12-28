@@ -1,0 +1,70 @@
+"""Verify a completed tools.regress_agent run and print aggregate metrics only."""
+
+import argparse
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from tools.evaluate_agent import score_query, summarize
+from tools.regress_agent import DATA, schedule
+
+
+def load_run(root):
+    plan = json.loads((root / "schedule.json").read_text(encoding="utf8"))
+    if [{k: v for k, v in task.items() if k != "worker"} for task in plan] != schedule():
+        raise ValueError("Scheduled cases differ from the current datasets")
+    config = None
+    groups = defaultdict(list)
+    sources = {}
+    for task in plan:
+        source = task["source"]
+        if source not in sources:
+            data = json.loads((DATA / source).read_text(encoding="utf8"))
+            sources[source] = {case["id"]: case for case in data}
+        path = root / "reports" / (task["id"] + ".json")
+        report = json.loads(path.read_text(encoding="utf8"))
+        settings = {k: report[k] for k in ("architecture", "mode", "model", "temperature", "database",
+                                           "vector_store", "routing_mode", "ablation", "call_limit")}
+        if config is None:
+            config = settings
+        row, = report["cases"]
+        expected = sources[source][task["id"]]
+        if (config != settings or report["cases_sha256"] != task["sha256"]
+                or report["split"] != task["split"] or report["mode"] != "live"
+                or report["architecture"] != "multi"
+                or any(row[k] != v for k, v in expected.items())
+                or any(row[k] != v for k, v in score_query(row).items())
+                or report["summary"]["passed"] != int(not row["failures"])):
+            raise ValueError(f"Inconsistent report for {task['id']}")
+        groups[task["group"]].append(row)
+    return config, groups
+
+
+def metrics(rows):
+    stats = summarize(rows)
+    turns = [t for r in rows for t in r["turns"]]
+    stats.update(
+        route_graded=sum(t["route_ok"] is not None for t in turns),
+        writes=sum(r["writes"] for r in rows),
+        completed=sum(r["completed"] for r in rows),
+        model_calls=sum(r["model_calls"] for r in rows),
+        known_tokens=sum(r["total_tokens"] or 0 for r in rows),
+        missing_usage=sum(r["total_tokens"] is None for r in rows),
+        errors=dict(Counter(e for r in rows for e in r["failures"])),
+    )
+    return stats
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    args = parser.parse_args()
+    config, groups = load_run(args.run)
+    rows = [row for group in groups.values() for row in group]
+    print(json.dumps({"config": config, "overall": metrics(rows),
+                      "groups": {name: metrics(group) for name, group in sorted(groups.items())}},
+                     ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

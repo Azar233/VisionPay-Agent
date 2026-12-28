@@ -144,6 +144,7 @@ LLM_ROUTER_PROMPT = """你是 VisionPay 多智能体系统的路由器。根据�
 - detection：对聊天附件执行商品检测（识别商品、数量、置信度、计价清单）；也负责检测任务的统计与历史查询（如"今天检测了多少任务""识别了多少东西""查询检测情况"），这类统计问题即使没有附件也应交给 detection，而不是 knowledge。
 - dataset：数据集版本与样品工作流（查询/创建/派生/冻结/归档/删除版本，添加商品样品与标注）。上一轮查过数据集不表示正在添加样品。沿用版本查商品名、类别名与价格时，字段是待返回的信息，交给 catalog；实际补录样品字段才继续 dataset。
 - training：训练任务、进度、指标与默认模型管理。
+- 沿用上轮版本时，“只留/仅保留商品名和价格”等字段清单表示选择回复内容，交给 catalog。明确删除、写入、改价或添加样品时按实际动作处理，不能省略并列操作。
 - catalog：商品目录、条码、价格、缺价状态查询与改价。询问商品“几元、多少钱”或要求“改为某金额”都属于 catalog。数据集版本号仅用来限定商品范围时，只分给 catalog，保留版本、商品和金额；用户还要求查询或核验版本本身时，再按依赖关系组合 dataset 与 catalog。
 - knowledge：平台能力与通用概念解释、操作知识、故障案例；也接收一切无法归入其他领域的意图。
 
@@ -484,12 +485,24 @@ class AgentRouter:
         写操作的安全由执行层的确认卡、幂等键与审计日志保障，路由层不再用
         领域关键词截胡——关键词命中会把多意图组合压成单 Agent，使其无法并行。
         领域关键词规则仍保留在 route() 中，仅作为 LLM 不可用时的降级兜底。
-        这里只保留数据集“添加样品”工作流的字段延续，它依赖会话上下文而非领域意图。
+        区分数据集查询后的只读字段选择和“添加样品”工作流的字段延续。
         """
         preferred = preferred_agent if preferred_agent in AGENT_NAMES else None
         if preferred != "dataset":
             return None
         lowered = message.lower()
+        # Only shortcut a single projection after a dataset lookup. Leave edits,
+        # compound requests and active forms to the normal planner.
+        name, price = r"(?:商品名称?|品名)", r"(?:价格|单价|售价)"
+        if not (has_attachments or active_workflow_agent) and re.fullmatch(
+            r"(?:[一-鿿]{1,10}(?:版|版本|编号)[，, ]*)?[一-鿿a-z0-9]{0,12}[，, ]*"
+            rf"(?:仅保留|只保留|只留|仅留)(?:{name}[和及与、]{price}|{price}[和及与、]{name})[。！! ]*",
+            lowered.strip(),
+        ) and not re.search(
+            r"改|删|更新|调价|设为|写|清|加|录入|样品|训练|检测|版本号|冻结|归档|创建|提交|确认|"
+            r"预览|并|再|同时|替换|移除|保存|覆盖|派生|导入|标注|查询|核验|检查|启动|停止", lowered
+        ):
+            return RouteDecision.single("catalog", "conversation_context", 0.98, "沿用版本，仅选择查价返回字段")
         fields = ("商品名", "类别名", "类别英文名", "class_name")
         if self._explicit_management_intent(message) and not self._dataset_edit_intent(message, preferred):
             return None

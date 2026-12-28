@@ -12,7 +12,7 @@ from app.agent.tools import (
     build_catalog_tools, build_dataset_tools, build_interaction_tools,
     build_knowledge_tools, build_training_tools,
 )
-from app.agent.tools.interaction_tools import RequestUserInputFormArgs
+from app.agent.tools.interaction_tools import FORM_VALIDATION_ERROR, RequestUserInputFormArgs
 
 
 def shared_form():
@@ -23,7 +23,10 @@ def shared_form():
         # The outer StructuredTool already validated the input and emitted its tool event.
         return tool.func(purpose=purpose, **kwargs)
 
-    return StructuredTool.from_function(request_user_input_form, args_schema=RequestUserInputFormArgs)
+    return StructuredTool.from_function(
+        request_user_input_form, args_schema=RequestUserInputFormArgs,
+        handle_validation_error=FORM_VALIDATION_ERROR,
+    )
 
 
 class SingleAgentOrchestrator(MultiAgentOrchestrator):

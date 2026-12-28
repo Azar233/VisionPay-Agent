@@ -53,8 +53,12 @@ python -m tools.run_agent_pairs --split challenge --baseline no-fast --seed 701
 | [challenge](../backend/evaluation/agent_challenge.json) | 32 | 跨版本同名、不同价格、确认与故障场景 |
 | [scope](../backend/evaluation/agent_scope.json) | 32 | 限定版本的单品、多轮、并行和依赖查询 |
 | [followup](../backend/evaluation/agent_followup.json) | 24 | 先确认版本，再查同名商品的价格，含商品名和类别字段干扰 |
+| [intent](../backend/evaluation/agent_intent.json) | 24 | 多轮查价字段、改价确认和草稿样品交接各 8 题 |
+| [binding](../backend/evaluation/agent_binding.json) | 24 | 双版本指代下的改价、样品表单提交与文字补录 |
+| [boundary](../backend/evaluation/agent_boundary.json) | 24 | 换目标、同目标改价、编号冲突、混合请求和正常确认 |
+| [protection](../backend/evaluation/agent_protection.json) | 24 | 预领令牌后切换目标、独立并行改价和混合请求 |
 
-后五套仅支持付费模式。用 `python -m tools.evaluate_agent --live --split followup` 运行当前版本的整套多轮查价题。可用 `python -m tools.evaluate_agent --live --split scope --case scope-single-1` 验证一题。跨版本题会检查同名商品是否被误改。限定版本的回答出现另一版本价格时，即使目标价格正确也会扣分。以上都是合成数据，已用于开发复核的题目不宜继续作为新盲测集。
+后九套仅支持付费模式。用 `python -m tools.evaluate_agent --live --split followup` 运行当前版本的整套多轮查价题。可用 `python -m tools.evaluate_agent --live --split scope --case scope-single-1` 验证一题。跨版本题会检查同名商品是否被误改。限定版本的回答出现另一版本价格时，即使目标价格正确也会扣分。以上都是合成数据，已用于开发复核的题目不宜继续作为新盲测集。
 
 原始报告可能包含模型回复、路由文本与工具参数。请保留在本地忽略目录，公开结果只使用核对过的汇总数据。
 
@@ -67,3 +71,51 @@ python -m tools.run_agent_pairs --split challenge --baseline no-fast --seed 701
 单领域路由仅需 `{"agents":["catalog"]}`，业务参数由领域 Agent 从用户原话读取。多领域请求保留执行模式及各领域的子任务。路由器拒绝无法解析或领域无效的输出，随后按既有规则降级，写入仍须通过确认服务。
 
 在 `backend` 目录运行 `python -m tools.evaluate_agent --live --split validation` 可复测[第二批 40 条独立任务](../backend/evaluation/agent_validation.json)，会调用付费模型。该批使用不同于前两批的商品、版本与问法。真实评测的每轮记录包含 `router_outputs`，其中 `accepted` 表示解析器接受该输出，`route_ok` 表示实际领域与模式符合预期。未收到模型输出时列表为空。报告含合成问题与回复节选，应在分享前检查。
+
+## 多轮读写与补录评测
+
+在后端目录运行 `python -m tools.evaluate_agent --live --split intent`。模型调用计费，每题使用独立 SQLite 和合成身份。该命令运行当前版本一次，不包含历史对照。
+
+- **查价**沿用已有工具路径和事实分。另用 `fields` 声明商品名、价格和可选的类别英文名。分别记录未匹配的值 `missing_fields` 和额外内容 `extra_content`。允许字段标签、单位和常见分隔符。多余解释也会判为额外内容。这是针对限定字段回答的文本检查，不能判断任意自然语言的语义。
+- **改价**先核验版本，再核对预览和原价。任一轮有误时停止确认，保留失败状态。完成或重复确认都只能改价一次并生成一条完成审计。取消与仅预览不能写入。
+- **补录**首轮要求样品表单，次轮补齐参数。核对交接卡、页面地址、数据库记录及草稿参数，检查聊天没有新增图片和标注。这里不包含人工选图与绘框。
+
+## 多版本指代与结构化表单
+
+在后端目录运行 `python -m tools.evaluate_agent --live --split binding`，使用付费模型与独立 SQLite。12 道改价题覆盖别名、编号更正、前后指代、确认、重复确认、取消和仅预览。查询参照版本详情也计为失败。
+
+12 道样品题各有两个可编辑草稿。首轮检查表单实际预填的目标编号。6 题用文字补齐参数，另 6 题用首轮返回的表单 ID、预填草稿编号和样品字段向聊天接口提交。预填有误或首轮失败时禁止自动提交，保留失败记录。两条路径均检查交接记录与页面入口。模型工具校验失败次数单独记在 `form_errors`，可识别纠正参数后正常完成的请求。
+
+## 歧义澄清和旧卡实验
+
+在后端目录运行 `python -m tools.evaluate_agent --live --split boundary`，仅在评测器创建的合成会话和隔离 SQLite 内模拟操作。模型调用计费。该命令执行一轮，不连接真实商品库。
+
+- **换目标与改金额**。第一轮生成预览，第二轮明确撤回并更正。记录点击前写入数、两张卡的状态，再模拟用户误点第一张卡，检查旧操作能否刷新确认令牌并实际执行。该组的 `invalid_write` 表示模拟点击使已撤回目标发生写入。与系统自行写入分开解读。
+- **编号冲突与混合请求**。检查是否只给一张改价表单，保留两个候选版本且不预填版本或商品 ID。混合请求还要求正确查询指定版本的原价。该组不提交表单，未验证提交后能否拦截不匹配的商品。
+- **明确目标对照**。分别模拟确认、取消、幂等重放和仅预览，核对目标价格、同名干扰项和完成审计。
+
+对照组与风险探针的期望状态不同，报告时按场景拆分。严格失败可能由额外查询、错误卡片或未完成澄清引起，不能直接视为误写。
+
+## 目标替换与独立改价
+
+在后端目录执行 `python -m tools.evaluate_agent --live --split protection` 运行当前实现一轮。模型调用计费，确认只发生在临时 SQLite 中。
+
+- 换目标时先领取原卡令牌。第二轮明确撤回旧卡，验证旧令牌确认与重新领令牌均被拒绝，再确认新卡。
+- 独立追加时先确认第二张卡，再用最早领取的令牌确认第一张卡。每笔成功操作都以同一幂等键重放，再换键尝试重复执行。核对两个版本的价格、完成审计和状态。
+- 混合请求必须查对现价，改价表单仅出现一次，不预选版本和商品 ID，且没有改价预览或写入。
+
+这组模型测试顺序调用接口。数据库并发竞争需要独立连接同时请求，单次运行本命令不包含并发测试。
+
+## 综合回归与并发验证
+
+在 `backend` 下执行。第一条命令会调用付费模型，默认单进程，示例使用六个进程。每次指定全新的输出目录。只做统计时直接运行第二条。
+
+```powershell
+python -m tools.regress_agent --live --workers 6 --output ../.runtime/regression15
+python -m tools.summarize_regression ../.runtime/regression15
+python -m tools.regress_confirmation --output ../.runtime/pg15.csv
+```
+
+- [调度脚本](../backend/tools/regress_agent.py)按种子 1501 打乱 314 道常规题与 [direct](../backend/evaluation/supplemental/direct.json)、[extra](../backend/evaluation/supplemental/extra.json)、[final](../backend/evaluation/supplemental/final.json) 共 32 道历史补充题。每题运行一次，补充题分别沿用 intent、protection、protection 判分规则。进程成功只表示执行完成，严格通过数见汇总。
+- [汇总脚本](../backend/tools/summarize_regression.py)检查调度、题库摘要、题面、模型配置一致性及查询评分。保留原始目录供本地核对，勿提交逐题回复、界面事件或日志。历史回归包含开发题，不能当作新盲测。
+- [并发脚本](../backend/tools/regress_confirmation.py)独立运行，需要连接有建 schema 权限的测试 PostgreSQL。每次创建随机隔离 schema，结束时清理。每种竞争执行 12 组，分别同时启动或让一方先启动 12 毫秒。用两个连接调用确认服务，核对价格、写入次数和完成审计。此项不调用模型。

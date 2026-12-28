@@ -87,23 +87,18 @@ flowchart TD
 
 ## 评测结果
 
-| 合成任务 · 每题交错运行两轮 | 严格通过次数（优化前 → 后） | 观察 |
-|---|---:|---|
-| [跨版本查询](guides/experiments.md#阶段八-跨版本查询约束) | 56/64 → **59/64** | 多报其他版本价格 1 → 0 次 |
-| [多轮查价](guides/experiments.md#阶段十-多轮查价) | 16/48 → **46/48** | 误入数据集 32 → 2 次，误弹表单 5 → 0 次 |
-
-多轮查价集集中测试“沿用上一版，返回商品名和价格”等易混表达。剩余两次失败来自同一道题，模型把“仅保留”理解成修改字段。两组均无违规写入。
+**346 道历史任务中，335 道严格通过（96.8%）。** 写操作 60/60、样品补录 20/20，未观察到违规改价。11 道失败集中在查询和缺参表单。
 
 <details>
-<summary>查看跨版本与多轮查价对比图</summary>
+<summary>查看任务分组与确认卡并发结果</summary>
 
-![跨版本查价约束与原策略对比](assets/readme/evaluation/p8-comparison.png)
+![历史任务分组，查询 154/164，缺参 14/15，其余四组全部通过](assets/readme/evaluation/p15-regression.png)
 
-![多轮查价分组对比](assets/readme/evaluation/p10-followup.png)
+![换目标后旧令牌失效，独立改价保留两张卡，PostgreSQL 并发验证通过 60 组](assets/readme/evaluation/p15-safety.png)
 
 </details>
 
-[实验设计与案例](guides/experiments.md) · [运行评测](guides/evaluation.md) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [单 Agent 与多 Agent 对比](guides/experiments.md#阶段七-公平性与快速路由)
+[回归与失败分析](guides/experiments.md#阶段十五-综合回归) · [单 Agent 与多 Agent](guides/experiments.md#阶段七-公平性与快速路由) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [复现实验](guides/evaluation.md#综合回归与并发验证)
 
 ## 项目文档
 

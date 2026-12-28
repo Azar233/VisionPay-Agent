@@ -185,3 +185,20 @@ def test_submission_validation_ignores_hidden_conditional_fields():
     }
 
     assert validate_form_submission(form, {"mode": "scene"}) == {"mode": "scene"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose", ["dataset.detail", "dataset.add_samples"])
+async def test_bad_version_override_returns_recoverable_error(purpose):
+    tool, = build_interaction_tools("dataset")
+    bad = {"purpose": purpose, "option_overrides": {"dataset_id": [
+        {"label": "门店", "value": 16426}, {"label": "仓库", "value": 16429},
+    ]}}
+    events = [e async for e in tool.astream_events(bad, version="v2")]
+    error = json.loads(events[-1]["data"]["output"])
+    assert error["error"] and "known_values" in error["error"]
+    assert "form_type" not in error and "16429" not in str(error)
+    form = json.loads(await tool.ainvoke({"purpose": purpose, "known_values": {"dataset_id": 16426}}))
+    field = next(f for f in form["fields"] if f["name"] == "dataset_id")
+    assert field["type"] == "integer" and field["default"] == 16426
+    assert not field["options"]

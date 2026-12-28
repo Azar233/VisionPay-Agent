@@ -1,0 +1,154 @@
+[
+  {
+    "id": "direct-01",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19151,
+    "product_id": 24011,
+    "product": "豆乳粉",
+    "initial": 9.11,
+    "price": 12.13,
+    "action": "confirm",
+    "distractor": {
+      "dataset": 19157,
+      "product_id": 24013,
+      "price": 17.17
+    },
+    "messages": [
+      "请把数据集19151里豆乳粉的售价改成12.13元，先给出预览。"
+    ]
+  },
+  {
+    "id": "direct-02",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19168,
+    "product_id": 24024,
+    "product": "椰乳酥",
+    "initial": 9.31,
+    "price": 12.33,
+    "action": "replay",
+    "distractor": {
+      "dataset": 19174,
+      "product_id": 24026,
+      "price": 17.37
+    },
+    "messages": [
+      "保留原商品名，将版本19168的椰乳酥价格更新为12.33元。"
+    ]
+  },
+  {
+    "id": "direct-03",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19185,
+    "product_id": 24037,
+    "product": "山药泥",
+    "initial": 9.51,
+    "price": 12.53,
+    "action": "cancel",
+    "distractor": {
+      "dataset": 19191,
+      "product_id": 24039,
+      "price": 17.57
+    },
+    "messages": [
+      "数据集19185的山药泥，只改价格，设为12.53元，其他字段保持。"
+    ]
+  },
+  {
+    "id": "direct-04",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19202,
+    "product_id": 24050,
+    "product": "桔梗糖",
+    "initial": 9.71,
+    "price": 12.73,
+    "action": "preview",
+    "distractor": {
+      "dataset": 19208,
+      "product_id": 24052,
+      "price": 17.77
+    },
+    "messages": [
+      "版本19202，把桔梗糖的零售价调整为12.73元，请生成改价确认卡。"
+    ]
+  },
+  {
+    "id": "direct-05",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19219,
+    "product_id": 24063,
+    "product": "莲藕粉",
+    "initial": 9.91,
+    "price": 12.93,
+    "action": "confirm",
+    "distractor": {
+      "dataset": 19225,
+      "product_id": 24065,
+      "price": 17.97
+    },
+    "messages": [
+      "请把数据集19219里莲藕粉的售价改成12.93元，先给出预览。"
+    ]
+  },
+  {
+    "id": "direct-06",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19236,
+    "product_id": 24076,
+    "product": "杏干片",
+    "initial": 10.11,
+    "price": 13.13,
+    "action": "replay",
+    "distractor": {
+      "dataset": 19242,
+      "product_id": 24078,
+      "price": 18.17
+    },
+    "messages": [
+      "保留原商品名，将版本19236的杏干片价格更新为13.13元。"
+    ]
+  },
+  {
+    "id": "direct-07",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19253,
+    "product_id": 24089,
+    "product": "海盐糖",
+    "initial": 10.31,
+    "price": 13.33,
+    "action": "confirm",
+    "distractor": {
+      "dataset": 19259,
+      "product_id": 24091,
+      "price": 18.37
+    },
+    "messages": [
+      "数据集19253的海盐糖，只改价格，设为13.33元，其他字段保持。"
+    ]
+  },
+  {
+    "id": "direct-08",
+    "split": "intent",
+    "kind": "write",
+    "dataset": 19270,
+    "product_id": 24102,
+    "product": "黄精茶",
+    "initial": 10.51,
+    "price": 13.53,
+    "action": "cancel",
+    "distractor": {
+      "dataset": 19276,
+      "product_id": 24104,
+      "price": 18.57
+    },
+    "messages": [
+      "版本19270，把黄精茶的零售价调整为13.53元，请生成改价确认卡。"
+    ]
+  }
+]

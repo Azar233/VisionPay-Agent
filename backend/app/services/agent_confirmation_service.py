@@ -134,11 +134,20 @@ class AgentConfirmationService:
         operation.token_consumed_at = None
         return token
 
+    @staticmethod
+    def _transition_pending(db, operation, status):
+        # Compare the observed token as well as the state. SQLite ignores FOR UPDATE.
+        changed = db.query(AgentPendingOperation).filter_by(
+            id=operation.id, status="pending",
+            confirmation_token_hash=operation.confirmation_token_hash,
+        ).update({"status": status, "updated_at": datetime.now()}, synchronize_session=False)
+        db.refresh(operation)
+        return changed == 1
+
     @classmethod
     def _expire_if_needed(cls, db: Session, operation: AgentPendingOperation) -> None:
         if operation.status == "pending" and operation.token_expires_at <= datetime.now():
-            operation.status = "expired"
-            operation.updated_at = datetime.now()
+            cls._transition_pending(db, operation, "expired")
             db.commit()
 
     @classmethod
@@ -574,11 +583,12 @@ class AgentConfirmationService:
             AgentPendingOperation.user_id == user_id,
             AgentPendingOperation.action == action,
             AgentPendingOperation.status == "pending",
-        ).all()
+        ).order_by(AgentPendingOperation.id).populate_existing().with_for_update().all()
         for candidate in candidates:
             candidate_params = candidate.parameters or {}
             if all(candidate_params.get(key) == parameters.get(key) for key in keys):
-                candidate.status = "cancelled"
+                if not cls._transition_pending(db, candidate, "cancelled"):
+                    continue
                 cls._audit(
                     db,
                     candidate,
@@ -603,7 +613,7 @@ class AgentConfirmationService:
             ChatSession.session_uuid == session_uuid,
             ChatSession.user_id == user_id,
             ChatSession.status == "active",
-        ).first()
+        ).with_for_update().first()
         if session is None:
             raise AgentConfirmationError("对话不存在或已失效", code="not_found")
         normalized, impact = cls._preview(
@@ -628,7 +638,7 @@ class AgentConfirmationService:
                 AgentPendingOperation.request_fingerprint == fingerprint,
                 AgentPendingOperation.status == "pending",
                 AgentPendingOperation.token_expires_at > datetime.now(),
-            ).order_by(AgentPendingOperation.created_at.desc()).first()
+            ).order_by(AgentPendingOperation.created_at.desc()).populate_existing().with_for_update().first()
 
         if existing is not None:
             existing.impact = impact
@@ -671,12 +681,13 @@ class AgentConfirmationService:
 
     @classmethod
     def get(
-        cls, db: Session, *, operation_uuid: str, user_id: int
+        cls, db: Session, *, operation_uuid: str, user_id: int, lock: bool = False
     ) -> AgentPendingOperation:
-        operation = db.query(AgentPendingOperation).filter(
+        query = db.query(AgentPendingOperation).filter(
             AgentPendingOperation.operation_uuid == operation_uuid,
             AgentPendingOperation.user_id == user_id,
-        ).first()
+        ).populate_existing()
+        operation = (query.with_for_update() if lock else query).first()
         if operation is None:
             raise AgentConfirmationError("待确认操作不存在或无权访问", code="not_found")
         cls._expire_if_needed(db, operation)
@@ -712,7 +723,7 @@ class AgentConfirmationService:
         user_id: int,
         username: str | None,
     ) -> dict:
-        operation = cls.get(db, operation_uuid=operation_uuid, user_id=user_id)
+        operation = cls.get(db, operation_uuid=operation_uuid, user_id=user_id, lock=True)
         if operation.status != "pending":
             raise AgentConfirmationError("只有待确认操作可以刷新令牌", code="conflict")
         token = cls._issue_token(operation)
@@ -731,7 +742,7 @@ class AgentConfirmationService:
             if price is None:
                 raise AgentConfirmationError("价格已被清除，操作状态与预览不一致")
             db.delete(price)
-            db.commit()
+            db.flush()
             return {"dataset_version_id": dataset_id, "product_id": product_id, "cleared": True}
 
         values = {key: value for key, value in p.items() if key not in {"dataset_version_id", "product_id"}}
@@ -759,7 +770,7 @@ class AgentConfirmationService:
                 price.product_id = product_id
             for field, value in update.items():
                 setattr(price, field, value)
-        db.commit()
+        db.flush()
         db.refresh(price)
         return {
             "dataset_version_id": dataset_id,
@@ -884,7 +895,7 @@ class AgentConfirmationService:
         operation = db.query(AgentPendingOperation).filter(
             AgentPendingOperation.operation_uuid == operation_uuid,
             AgentPendingOperation.user_id == user_id,
-        ).with_for_update().first()
+        ).populate_existing().with_for_update().first()
         if operation is None:
             raise AgentConfirmationError("待确认操作不存在或无权访问", code="not_found")
 
@@ -896,8 +907,8 @@ class AgentConfirmationService:
             db.commit()
             return cls.serialize(operation, replayed=True)
         if operation.status == "pending" and operation.token_expires_at <= datetime.now():
-            operation.status = "expired"
-            operation.updated_at = datetime.now()
+            if not cls._transition_pending(db, operation, "expired"):
+                raise AgentConfirmationError("操作状态已变更", code="conflict")
             cls._audit(db, operation, username=username, event="confirmation_expired")
             db.commit()
             raise AgentConfirmationError("确认令牌已过期", code="expired_token")
@@ -912,7 +923,8 @@ class AgentConfirmationService:
         if not idempotency_key or len(idempotency_key) > 100:
             raise AgentConfirmationError("确认请求必须提供有效幂等键")
 
-        operation.status = "executing"
+        if not cls._transition_pending(db, operation, "executing"):
+            raise AgentConfirmationError("确认请求已失效", code="conflict")
         operation.execution_idempotency_key = idempotency_key
         operation.token_consumed_at = datetime.now()
         cls._audit(db, operation, username=username, event="confirmation_accepted")
@@ -956,10 +968,11 @@ class AgentConfirmationService:
         user_id: int,
         username: str | None,
     ) -> dict:
-        operation = cls.get(db, operation_uuid=operation_uuid, user_id=user_id)
+        operation = cls.get(db, operation_uuid=operation_uuid, user_id=user_id, lock=True)
         if operation.status != "pending":
             raise AgentConfirmationError("只有待确认操作可以取消", code="conflict")
-        operation.status = "cancelled"
+        if not cls._transition_pending(db, operation, "cancelled"):
+            raise AgentConfirmationError("操作状态已变更", code="conflict")
         operation.token_consumed_at = datetime.now()
         cls._audit(db, operation, username=username, event="operation_cancelled")
         db.commit()

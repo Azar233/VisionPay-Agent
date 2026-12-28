@@ -910,6 +910,7 @@ async function sendMessage() {
           agentStore.abortController = null
           clearFiles()
           loadSessions()
+          syncMessageConfirmations()
           loadPendingOperations()
           scrollBottomIfNearBottom()
         },

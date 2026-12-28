@@ -8,7 +8,7 @@ def _register_and_login(client):
                 "password": "account-password",
             },
         ).status_code
-        == 200
+        == 201
     )
     response = client.post(
         "/api/auth/login",

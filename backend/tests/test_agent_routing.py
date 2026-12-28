@@ -608,3 +608,22 @@ def test_sample_values_preserve_dataset_workflow(message):
 
 def test_previous_dataset_alone_cannot_start_sample_form():
     assert AgentRouter().deterministic_safety("只展示商品名", preferred_agent="dataset") is None
+
+
+def test_retain_fields_after_lookup_is_read_only():
+    router = AgentRouter()
+    query = "按更正后的那一版，雪梨膏这一项仅保留价格及商品名。"
+    decide = router.deterministic_safety
+    assert decide(query, preferred_agent="dataset").agent == "catalog"
+    assert not decide(query, preferred_agent="dataset", has_attachments=True)
+    assert not decide(query, preferred_agent="dataset", active_workflow_agent="dataset")
+    for message in (
+        "删除其它字段，仅保留价格及商品名",
+        "先改价再只保留商品名和价格",
+        "冻结数据集并仅保留价格及商品名",
+        "添加样品，只保留商品名和价格",
+        "查询训练进度，另外只保留商品名和价格",
+        "仅保留价格及商品名，再核对版本",
+    ):
+        result = decide(message, preferred_agent="dataset")
+        assert result is None or result.agent != "catalog"
