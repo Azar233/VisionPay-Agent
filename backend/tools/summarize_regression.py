@@ -5,13 +5,16 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from tools.evaluate_agent import score_query, summarize
+from tools.evaluate_agent import answer_completeness, score_query, summarize
 from tools.regress_agent import DATA, schedule
 
 
 def load_run(root):
     plan = json.loads((root / "schedule.json").read_text(encoding="utf8"))
-    if [{k: v for k, v in task.items() if k != "worker"} for task in plan] != schedule():
+    split = plan[0]["split"] if plan else None
+    suite_file = root / "suite.txt"
+    expected_plan = schedule(suite_file.read_text(encoding="utf8") if suite_file.exists() else split)
+    if [{k: v for k, v in task.items() if k != "worker"} for task in plan] != expected_plan:
         raise ValueError("Scheduled cases differ from the current datasets")
     config = None
     groups = defaultdict(list)
@@ -36,6 +39,12 @@ def load_run(root):
                 or any(row[k] != v for k, v in score_query(row).items())
                 or report["summary"]["passed"] != int(not row["failures"])):
             raise ValueError(f"Inconsistent report for {task['id']}")
+        # Re-evaluate field coverage without changing archived strict verdicts.
+        # Long replies are clipped in reports, so retain their original full-text measurement.
+        for turn in row["turns"]:
+            if "answer" in turn and len(turn["reply"]) < 1200:
+                turn["answer"] = answer_completeness(row, turn["reply"], kind=row["kind"],
+                                                    failures=turn["failures"])
         groups[task["group"]].append(row)
     return config, groups
 

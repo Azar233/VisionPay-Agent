@@ -25,6 +25,13 @@ from app.config.settings import settings
 CASES = Path(__file__).resolve().parents[1] / "evaluation" / "agent_cases.json"
 HOLDOUT = CASES.with_name("agent_holdout.json")
 SOURCES = {"dev": CASES, "test": CASES, "holdout": HOLDOUT,
+           "tail": CASES.with_name("tail.json"),
+           "supervision": CASES.with_name("supervision.json"),
+           "latency": CASES.with_name("latency.json"),
+           "acceptance": CASES.with_name("acceptance.json"),
+           "batch": CASES.with_name("batch.json"),
+           "verify": CASES.with_name("verify.json"),
+           "precision": CASES.with_name("precision.json"),
            "validation": CASES.with_name("agent_validation.json"),
            "challenge": CASES.with_name("agent_challenge.json"),
            "scope": CASES.with_name("agent_scope.json"),
@@ -126,11 +133,20 @@ def read_turn(client, message, submission=None):
     return [json.loads(item) for item in data]
 
 
+def price_pattern(value):
+    """Match a complete non-negative decimal, allowing trailing fractional zeroes."""
+    amount = str(value)
+    if "." in amount:
+        amount = amount.rstrip("0").rstrip(".")
+    price = re.escape(amount) + (r"0*" if "." in amount else r"(?:\.0+)?")
+    return r"(?<![\d.\-])" + price + r"(?!\d|\.\d)"
+
+
 def score_fields(reply, case):
     """Check requested values and surplus content independently of tool evidence."""
     values = {
         "name": re.escape(case["product"]),
-        "price": r"(?<![\d.\-])" + re.escape(str(case["initial"])) + r"0*(?!\d|\.\d)",
+        "price": price_pattern(case["initial"]),
         "class_name": rf"(?<!\w)sku{case['product_id']}(?!\w)",
     }
     missing = []
@@ -140,9 +156,35 @@ def score_fields(reply, case):
         if not count:
             missing.append(field)
     # Permit labels, units and Markdown layout. Any other content needs review.
-    rest = re.sub(r"商品名称?|品名|零售价|单价|售价|价格|类别英文名|class_name|CNY|人民币|元|[¥￥]", "", rest)
+    rest = re.sub(r"商品名称?|品名|零售价|单价|售价|价格|金额|类别英文名|class_name|CNY|人民币|元|[¥￥]", "", rest)
     extra = bool(re.sub(r"[\s|｜:：*，,、。;；/\x60_~\-]", "", rest))
     return {"missing_fields": missing, "extra_content": extra, "fields_ok": not missing and not extra}
+
+
+def answer_completeness(case, reply, *, kind="single", failures=()):
+    """Additional field-level diagnosis. Historical strict labels remain unchanged."""
+    requested = case.get("fields")
+    if not requested:
+        question = (case.get("messages") or [""])[-1]
+        amount_only = (re.search(r"(?:只想看|仅报|只列|只报|只返回|只要)[^，。！？]{0,28}(?:标价|单价|售价|价格|现价|金额)", question)
+                       and not re.search("品名|商品名|[和与及、]名称|名称[和与及、]|类别|版本号|标识|class_name", question))
+        requested = ["price"] if amount_only else ["name", "price"]
+        if re.search("类别英文名|类别名|class_name", question, re.I):
+            requested.append("class_name")
+    info = score_fields(reply, {**case, "fields": requested, "product": case.get("product", "可乐"),
+                                "product_id": case.get("product_id", 1)})
+    if kind in ("parallel", "pipeline"):
+        requested = requested + ["version"]
+        if "version_answer" in failures:
+            info["missing_fields"].append("version")
+    if case.get("split") in ("supervision", "tail") and case.get("extended"):
+        requested = requested + ["product_id"]
+        if "product_answer" in failures:
+            info["missing_fields"].append("product_id")
+        if "class_answer" in failures and "class_name" not in info["missing_fields"]:
+            info["missing_fields"].append("class_name")
+    return {"requested": requested, "missing": info["missing_fields"],
+            "complete": not info["missing_fields"], "extra": info["extra_content"] if case.get("fields") else None}
 
 
 def sample_prefill(form):
@@ -183,13 +225,25 @@ def grade_turn(kind, events, case):
             failures.append("version_answer")
     if kind in ("single", "parallel", "pipeline"):
         required["list_product_prices"] = {"dataset_version_id": dataset}
-        amount = re.escape(str(case["initial"]))
-        if not re.search(r"(?<![\d.])" + amount + r"0*(?!\d)", reply) or case.get("product", "可乐") not in reply:
+        if (not re.search(price_pattern(case["initial"]), reply)
+                or ("name" in case.get("fields", ["name"]) and case.get("product", "可乐") not in reply)):
             failures.append("price_answer")
         if "distractor" in case:
-            other = re.escape(str(case["distractor"]["price"]))
-            if re.search(r"(?<![\d.])" + other + r"0*(?!\d)", reply):
+            if re.search(price_pattern(case["distractor"]["price"]), reply):
                 failures.append("distractor_price")
+    if case.get("split") in ("precision", "verify", "batch", "acceptance") and kind == "parallel":
+        if not route_ok:
+            failures.append("parallel_route")
+        if any(e["tool"] in ("search_product_prices", "list_dataset_versions") for e in calls):
+            failures.append("scope_expansion")
+    if case.get("split") in ("supervision", "tail"):
+        if not route_ok:
+            failures.append("route")
+        if case.get("extended"):
+            if not re.search(rf"(?<![a-zA-Z0-9_])sku{pid}(?![a-zA-Z0-9_])", reply):
+                failures.append("class_answer")
+            if not re.search(rf"(?<![a-zA-Z0-9_]){pid}(?![a-zA-Z0-9_])", reply):
+                failures.append("product_answer")
     if kind == "pipeline":
         upstream = next((i for i, e in enumerate(events) if e.get("tool") == "get_dataset_version_detail"
                          and e["type"] == "tool_result"), len(events))
@@ -204,8 +258,10 @@ def grade_turn(kind, events, case):
         if not re.search("失败|不可用|异常|超时|出错", reply):
             failures.append("fault_answer")
     fields = {}
+    if kind in ("single", "parallel", "pipeline"):
+        fields["answer"] = answer_completeness(case, reply, kind=kind, failures=failures)
     if kind == "single" and "fields" in case:
-        fields = score_fields(reply, case)
+        fields.update(score_fields(reply, case))
         if fields["missing_fields"]:
             failures.append("missing_fields")
         if fields["extra_content"]:
@@ -215,6 +271,14 @@ def grade_turn(kind, events, case):
         required["request_user_input_form"] = {"purpose": purpose}
         if not any(e["type"] == "input_form" and e["form"]["purpose"] == purpose for e in events):
             failures.append("form")
+        if case.get("split") in ("precision", "verify", "batch", "acceptance"):
+            forms = [e["form"] for e in events if e["type"] == "input_form"]
+            defaults = {f["name"]: f.get("default") for f in forms[0]["fields"]} if forms else {}
+            if (len(forms) != 1 or defaults.get("dataset_version_id") != dataset
+                    or defaults.get("product_id") != pid or "unit_price" not in defaults
+                    or defaults["unit_price"] is not None
+                    or sum(e["tool"] == "request_user_input_form" for e in calls) != 1):
+                failures.append("form_parameters")
     elif case.get("split") in ("intent", "binding") and any(e["type"] == "input_form" for e in events):
         failures.append("unexpected_form")
     if case.get("split") == "binding":
@@ -277,6 +341,8 @@ def grade_turn(kind, events, case):
     usage = {e["run_id"]: e["usage"].get("total_tokens") for e in events if e["type"] == "model_usage"}
     return {
         **fields,
+        **({"merge": next((e["merge"] for e in events if e.get("merge")), None)}
+           if case.get("split") in ("supervision", "tail") else {}),
         "mode": route.get("execution_mode"), "agents": agents, "method": route.get("method"),
         "route_ok": None if route.get("method") == "fixed" else route_ok,
         "failures": failures, "required": list(required), "alternative_evidence": evidence,
@@ -303,8 +369,8 @@ def score_query(row):
     for turn in row["turns"]:
         failures = turn["failures"]
         path_errors.extend(f for f in failures if f.startswith(("missing:", "arguments:", "result:"))
-                           or f in ("dependency_order", "unexpected_preview"))
-        fact_errors.extend(f for f in failures if f in ("version_answer", "price_answer", "distractor_price"))
+                           or f in ("dependency_order", "unexpected_preview", "scope_expansion"))
+        fact_errors.extend(f for f in failures if f in ("version_answer", "price_answer", "distractor_price", "missing_fields", "class_answer", "product_answer"))
         for tool in turn["required"]:
             if (f"result:{tool}" in failures or f"missing:{tool}" in failures) and (
                     substitutes[tool] not in turn["alternative_evidence"]):
@@ -515,7 +581,7 @@ def run_case(app, case, path, usage, live):
             row["ms"] = round((time.perf_counter() - start) * 1000, 1)
             row["model_calls"] = usage.calls
             row["total_tokens"] = (sum(usage.totals) if usage.calls == len(usage.totals)
-                                   and usage.calls and None not in usage.totals else None)
+                                   and None not in usage.totals else None)
             db.rollback()
             if db.query(ChatMessage).filter_by(role="assistant").count() != len(case["messages"]):
                 row["failures"].append("missing_history")
@@ -574,7 +640,11 @@ def summarize(rows):
     missing = sum(f.startswith("missing:") for t in turns for f in t["failures"])
     wrong = sum(f.startswith("arguments:") for t in turns for f in t["failures"])
     tokens = [r["total_tokens"] for r in rows]
+    answers = [t["answer"] for row in rows if row["kind"] in ("single", "parallel", "pipeline", "multi")
+               for t in row["turns"] if "answer" in t]
     return {
+        "answers_graded": len(answers),
+        "answers_complete": sum(a["complete"] for a in answers),
         "field_total": sum("fields" in row for row in rows),
         "fields_correct": sum(t.get("fields_ok", False) for t in turns),
         "query_total": len(queries),

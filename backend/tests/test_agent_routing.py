@@ -627,3 +627,12 @@ def test_retain_fields_after_lookup_is_read_only():
     ):
         result = decide(message, preferred_agent="dataset")
         assert result is None or result.agent != "catalog"
+
+
+def test_three_price_fields_are_not_sample_assignments():
+    decide = AgentRouter().deterministic_safety
+    text = "给我这批商品的商品名、类别英文名和金额，不要其他列。"
+    assert decide(text, preferred_agent="dataset").agent == "catalog"
+    for prefix in ("先添加样品，", "先改价，", "查询训练进度，"):
+        result = decide(prefix + text, preferred_agent="dataset")
+        assert result is None or result.agent != "catalog"

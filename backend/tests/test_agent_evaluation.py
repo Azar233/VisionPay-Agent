@@ -307,3 +307,67 @@ def test_regression_schedule_covers_historical_sets():
         "binding": 24, "boundary": 24, "protection": 24,
         "direct": 8, "extra": 12, "final": 12,
     }
+
+
+@pytest.mark.parametrize("suite, count", [("precision", 36), ("verify", 18), ("batch", 12), ("acceptance", 12)])
+def test_independent_precision_set_disjoint_from_history(suite, count):
+    from tools.regress_agent import DATA, schedule
+
+    historical = [c for f in {t["source"] for t in schedule()}
+                  for c in json.loads((DATA / f).read_text(encoding="utf8"))]
+    from tools.regress_agent import SUITES
+
+    for previous in SUITES[:SUITES.index(suite)]:
+        historical.extend(json.loads(SOURCES[previous].read_text(encoding="utf8")))
+    new = json.loads(SOURCES[suite].read_text(encoding="utf8"))
+    assert len(schedule(suite)) == len(new) == count
+    for key in ("id", "messages", "product", "product_id", "dataset"):
+        assert not {str(c.get(key)) for c in historical} & {str(c[key]) for c in new}
+
+
+def test_price_only_scoring_keeps_evidence_and_historical_baseline():
+    case = dict(dataset=92, product_id=41, product="酸梅", initial=4.51, messages=["只报酸梅的单价"])
+    events = [{"type": "session", "session_uuid": "eval"}, {"type": "text_chunk", "content": "4.51元"}]
+    old = grade_turn("single", events, case)
+    assert "price_answer" in old["failures"] and old["answer"]["complete"]
+    case["fields"] = ["price"]
+    result = grade_turn("single", events, case)
+    assert result["fields_ok"] and "price_answer" not in result["failures"]
+    assert not score_query(dict(kind="single", messages=case["messages"], turns=[result]))["facts_ok"]
+    for text in ["酸梅 4.51", "4.51 或 9.22", "-4.51", "14.51", "4.512"]:
+        events[-1]["content"] = text
+        assert not grade_turn("single", events, case)["fields_ok"]
+    events[-1]["content"] = "4.51"
+    case["fields"] = ["price", "name", "class_name"]
+    assert grade_turn("single", events, case)["missing_fields"] == ["name", "class_name"]
+
+
+def test_completeness_checks_class_and_explicit_name_order():
+    from tools.evaluate_agent import answer_completeness
+
+    case = dict(product="杏仁", product_id=57, initial=3.5)
+    assert answer_completeness(dict(case, messages=["只报杏仁单价与名称"]), "3.50")["missing"] == ["name"]
+    case["messages"] = ["给出杏仁类别名、商品名和单价"]
+    assert answer_completeness(case, "杏仁 3.50")["missing"] == ["class_name"]
+    assert answer_completeness(case, "杏仁 sku57 3.50")["complete"]
+
+
+@pytest.mark.parametrize("text, accepted", [
+    ("6", True), ("6.0", True), ("6.00 元", True), ("60", False), ("6.01", False),
+    ("16.00", False), ("-6.00", False), ("0.6", False),
+])
+def test_integer_price_normalization(text, accepted):
+    from tools.evaluate_agent import score_fields
+
+    case = dict(dataset=11, product="苹果", product_id=3, initial=6, fields=["price"])
+    assert score_fields(text, case)["fields_ok"] == accepted
+    turn = grade_turn("single", [{"type": "text_chunk", "content": text}], case)
+    assert ("price_answer" not in turn["failures"]) == accepted
+
+
+def test_amount_label_is_not_an_extra_field():
+    from tools.evaluate_agent import score_fields
+
+    case = dict(product="莲子", product_id=47, initial=4.9, fields=["name", "price", "class_name"])
+    assert score_fields("莲子，类别英文名 sku47，金额 4.90 CNY", case)["fields_ok"]
+    assert not score_fields("莲子，类别英文名 sku47，金额 4.90，条码 613", case)["fields_ok"]

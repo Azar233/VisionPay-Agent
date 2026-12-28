@@ -12,9 +12,16 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parents[1] / "evaluation"
 
 
-def schedule():
+SUITES = ("precision", "verify", "batch", "acceptance", "latency", "supervision", "tail")
+
+
+def schedule(suite="history"):
     tasks = []
-    for source in sorted(DATA.glob("agent_*.json")) + sorted((DATA / "supplemental").glob("*.json")):
+    sources = ([DATA / f"{suite}.json"] if suite in SUITES else
+               sorted(DATA.glob("agent_*.json")) + sorted((DATA / "supplemental").glob("*.json")))
+    if suite == "full":
+        sources.extend(DATA / f"{name}.json" for name in SUITES)
+    for source in sources:
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         for case in json.loads(source.read_text(encoding="utf8")):
             tasks.append(dict(id=case["id"], split=case["split"], source=source.relative_to(DATA).as_posix(),
@@ -62,6 +69,7 @@ def worker(root, index):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--suite", choices=["history", "full", *SUITES], default="history")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--worker", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--live", action="store_true", required=True)
@@ -71,10 +79,11 @@ def main():
         return worker(root, args.worker)
     if args.workers < 1:
         parser.error("workers must be positive")
-    tasks = schedule()
+    tasks = schedule(args.suite)
     for i, task in enumerate(tasks):
         task["worker"] = i % args.workers
     root.mkdir(parents=True)
+    (root / "suite.txt").write_text(args.suite, encoding="utf8")
     for folder in ("reports", "cards"):
         (root / folder).mkdir()
     (root / "schedule.json").write_text(json.dumps(tasks, indent=2), encoding="utf8")

@@ -61,6 +61,7 @@ class RouteDecision:
     execution_mode: str = "single"
     # LLM 路由拆分出的各 Agent 子任务；为空时各 Agent 收到原始消息。
     tasks: dict[str, str] = field(default_factory=dict)
+    price_keyword: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -494,6 +495,13 @@ class AgentRouter:
         # Only shortcut a single projection after a dataset lookup. Leave edits,
         # compound requests and active forms to the normal planner.
         name, price = r"(?:商品名称?|品名)", r"(?:价格|单价|售价)"
+        if not (has_attachments or active_workflow_agent) and re.search(
+            r"(?:只|仅|给我|报出|展示|输出|列出|返回).{0,32}(?:商品名称?|品名)[、，,和及与 ]+"
+            r"(?:类别英文名|class_name)[、，,和及与 ]+(?:单价|售价|金额|价格)(?:[，,。！! ]|$)", lowered
+        ) and not re.search(
+            r"改|删|更新|写入|添加|补录|录入|样品|训练|检测|冻结|归档|创建|提交|确认|预览|并行|同时|导入|标注|详情|[:：=]|\d+元", lowered
+        ):
+            return RouteDecision.single("catalog", "conversation_context", 0.98, "只读商品字段与价格")
         if not (has_attachments or active_workflow_agent) and re.fullmatch(
             r"(?:[一-鿿]{1,10}(?:版|版本|编号)[，, ]*)?[一-鿿a-z0-9]{0,12}[，, ]*"
             rf"(?:仅保留|只保留|只留|仅留)(?:{name}[和及与、]{price}|{price}[和及与、]{name})[。！! ]*",
@@ -527,7 +535,7 @@ class AgentRouter:
             return RouteDecision.single("dataset", "fast_read", 1.0, "指定数据集的只读查询")
         match = re.fullmatch(
             prefix + scope + r"(?:下|中|里|的)?(?:商品)?([\w\-]{1,24}?)的?"
-            r"(?:(?:零售)?(?:价格|单价|售价)(?:是多少|多少)?|多少钱|几元)", text,
+            r"(?:(?:零售价|(?:零售)?(?:价格|单价|售价))(?:是多少|多少)?|多少钱|几元)", text,
         )
         if not match or match[1] in ("的", "中", "下", "里") or re.search(
             r"和|及|同时|再|然后|先|并|或|与|另|还|版本|训练|模型|识别|检测|样品|数据集|"
@@ -536,7 +544,8 @@ class AgentRouter:
             r"多少|清空|添加|录入|停止|启动|开销|成本|运费|导入|归档|冻结", match[1]
         ):
             return None
-        return RouteDecision.single("catalog", "fast_read", 1.0, "指定版本的只读查价")
+        return RouteDecision(agents=["catalog"], method="fast_read", confidence=1.0,
+                             reason="指定版本的只读查价", price_keyword=match[1])
 
     async def route_llm(
         self,

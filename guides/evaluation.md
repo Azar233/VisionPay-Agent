@@ -119,3 +119,38 @@ python -m tools.regress_confirmation --output ../.runtime/pg15.csv
 - [调度脚本](../backend/tools/regress_agent.py)按种子 1501 打乱 314 道常规题与 [direct](../backend/evaluation/supplemental/direct.json)、[extra](../backend/evaluation/supplemental/extra.json)、[final](../backend/evaluation/supplemental/final.json) 共 32 道历史补充题。每题运行一次，补充题分别沿用 intent、protection、protection 判分规则。进程成功只表示执行完成，严格通过数见汇总。
 - [汇总脚本](../backend/tools/summarize_regression.py)检查调度、题库摘要、题面、模型配置一致性及查询评分。保留原始目录供本地核对，勿提交逐题回复、界面事件或日志。历史回归包含开发题，不能当作新盲测。
 - [并发脚本](../backend/tools/regress_confirmation.py)独立运行，需要连接有建 schema 权限的测试 PostgreSQL。每次创建随机隔离 schema，结束时清理。每种竞争执行 12 组，分别同时启动或让一方先启动 12 毫秒。用两个连接调用确认服务，核对价格、写入次数和完成审计。此项不调用模型。
+
+## 字段完整性与性能复测
+
+以下命令均在后端目录执行。每次在线运行使用新目录和独立 SQLite，调用项目配置的付费模型。避免让两组基准同时运行。数据、模型输出和聊天卡片只保存在本地。第十六至十八阶段的报告对应当时的实现，当前代码含第二版混合汇总和复杂查询快速路由，不能用下列命令复原旧版本成绩。
+
+| 题库 | 题数 | 覆盖范围 |
+|---|---:|---|
+| [precision](../backend/evaluation/precision.json) · [verify](../backend/evaluation/verify.json) · [batch](../backend/evaluation/batch.json) · [acceptance](../backend/evaluation/acceptance.json) | 36 + 18 + 12 + 12 | 回答字段、缺参表单、跨版本并行查询 |
+| [latency](../backend/evaluation/latency.json) | 24 | 简单查价、对照查询、多 Agent 编排 |
+| [supervision](../backend/evaluation/supervision.json) · [tail](../backend/evaluation/tail.json) | 18 + 6 | 并行、串行、五字段汇总 |
+
+### 全量回归
+
+```powershell
+python -m tools.regress_agent --live --suite full --workers 8 --output ../.runtime/full19
+python -m tools.summarize_regression ../.runtime/full19
+```
+
+默认 history 仍为 346 题，full 增加表中 126 题，共 472 题。也可用表中的单个题库名替代 full。八个进程按预先打乱的任务分片各自执行，尾批活跃数会下降。每题只运行一次，耗时包含该任务的所有对话轮次和操作检查。完整性只对可评分的查询回答统计。多轮任务还要检查版本继承、确认前写入、状态和审计。
+
+### 分段与交错对照
+
+```powershell
+python -m tools.profile_agent --live --workers 6 --rounds 4 --output ../.runtime/price
+python -m tools.summarize_profile ../.runtime/price
+python -m tools.profile_supervisor --live --output ../.runtime/summary
+python -m tools.summarize_supervisor ../.runtime/summary
+python -m tools.profile_routes --live --output ../.runtime/routes
+python -m tools.profile_routes --output ../.runtime/routes
+```
+
+- [简单查价](../backend/tools/profile_agent.py)按同题成对切换直接执行。加 `--simple-only` 可仅运行 12 道简单题。
+- [汇总策略](../backend/tools/profile_supervisor.py)默认对 18 题运行三轮，直接合并、LLM 和混合各轮换一次。加 `--split tail` 仅测 6 道五字段题。
+- [路由对照](../backend/tools/profile_routes.py)合并 24 道复杂题，两轮交错，组间只切换结构化查询的快速路由，保留相同的第二版混合汇总。省略 `--live` 仅读取已有记录。
+- 各组独立执行上游步骤。每批六进程同步起跑，上一批结束后再发下一批。预热不计入，P95 按升序第 ⌈0.95 × N⌉ 个样本计算，失败样本保留。分段时间取同一环节调用区间的并集，不把并行等待重复相加。Token 是模型上报用量，不能直接等同账单。

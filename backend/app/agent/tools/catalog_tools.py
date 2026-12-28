@@ -90,6 +90,36 @@ def price_query_version(message: str) -> int | None:
     """Bind only explicit, unambiguous read requests from the original user turn."""
     if not re.search(r"价|多少钱|几元", message):
         return None
+    # Two identifiers can still denote one read scope when the other is explicitly excluded.
+    if (re.search("详情|版本标识", message) and re.search("并行|同时|独立|并查|分头|互不依赖", message)
+            and not re.search(
+                "改|调价|更新|清除|预览|设置|比较|对比|所有|各版|分别|跨版|训练|模型|默认|最新|当前|冲突|未定|"
+                "还是|或|不是本|不要查|别查本|不看本|不只|不限|以外|之外|预留|写入|删除|冻结|归档|"
+                "各自|都要|两批|均需|并非|不应|不止|不仅|不要只|不查本|忽略本|排除本|只查上|仅查上", message)):
+        ids = re.findall(r"\d+", message)
+        targets = re.findall(r"(?:只看|仅看|仅限|本单要|只查|仅查|本店|本仓|目标版本为?|以(?=\d+为唯一范围))"
+                             r"\s*(?:版本|数据集)?\s*([1-9]\d{0,8})(?![\w.-])", message, re.ASCII)
+        excluded = re.findall(r"(?:忽略(?:错填的)?|不是|排除|别查|另一个门店是|另一家店是|参照版本为?|参考版本为?)"
+                              r"\s*(?:版本|数据集)?\s*([1-9]\d{0,8})(?![\w.-])", message, re.ASCII)
+        if not targets and not excluded:
+            # Bind the current batch only if explicitly selected, never by recency alone.
+            number = r"(?:数据集|版本)?(?:编号|ID)?(?:为|是)?\s*[:：#]?\s*([1-9]\d{0,8})(?![\w.-])"
+            batch = r"(?:本|这)批"
+            targets = re.findall(r"(?:只|仅)(?:取|看|需|查|报|要|处理|限)" + batch + number,
+                                 message, re.ASCII | re.I)
+            targets += re.findall(batch + number + r"\s*才(?:需要|查|是目标)", message, re.ASCII | re.I)
+            targets += re.findall(r"(?:数据集|版本)" + number + r"\s*(?:才)?是(?:本|这)次(?:目标|范围)", message,
+                                  re.ASCII | re.I)
+            targets += re.findall(r"(?:只|仅)(?:取|看|查|要|用)(?:数据集|版本|编号)" + number,
+                                  message, re.ASCII | re.I)
+            targets += re.findall(r"(?:本|这)次(?:只)?(?:使用|用|选|看|查)" + number, message, re.ASCII | re.I)
+            excluded = re.findall(r"(?:上|前)一?批" + number, message, re.ASCII | re.I)
+            excluded += re.findall(r"(?:上|前)一?轮[^，,。；]{0,8}编号" + number, message, re.ASCII | re.I)
+            excluded += re.findall(r"(?<![\d.-])" + number + r"是(?:上|前)一?(?:个?月|期|批)",
+                                   message, re.ASCII | re.I)
+        if (len(ids) == 2 and len(set(ids)) == 2 and len(targets) == len(excluded) == 1
+                and set(ids) == set(targets + excluded)):
+            return int(targets[0])
     if re.search(r"全部|所有|各版|跨|其他|其它|对比|比较|分别|哪些|排除|忽略|不是|不要|别查|"
                  r"改|调价|更新|清除|预览|确认|设置|批量|上次|上轮|之前|上一|旧版|模型|训练|"
                  r"不同版|多个版|每个版|其余|除外|以外|之外|另一|默认版|当前版|最新版", message):

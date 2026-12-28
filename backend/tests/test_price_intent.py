@@ -106,3 +106,30 @@ def test_revised_price_form_is_sent_and_saved_once(client, db_session, monkeypat
     assert form["known_values"] == {"unit_price": 8.37}
     db_session.expire_all()
     assert db_session.query(ChatMessage).filter_by(role="assistant").one().tool_calls["input_form"] == form
+
+
+@pytest.mark.parametrize("text", [
+    "版本61商品7改价，请生成表单收集金额",
+    "给版本61的7号商品打开改价表单",
+    "请为商品编号7调价，数据集61，给我填单界面",
+])
+def test_blank_price_form_target(text):
+    from app.agent.price_intent import price_form_target
+
+    assert price_form_target(text) == {"dataset_version_id": 61, "product_id": 7}
+
+
+@pytest.mark.parametrize("text", [
+    "版本61商品7改价表单怎么填？",
+    "版本61商品7不要打开改价表单",
+    "版本61商品7改价表单，先查价",
+    "版本61商品7改价，金额8.90，给出表单",
+    "撤销版本61商品7改价表单",
+    "版本61和62有冲突，给我改价表单",
+    "版本61商品7改价表单和样品补录",
+    "版本61商品7的改价表单，另一个版本也要",
+])
+def test_mixed_or_uncertain_intent_keeps_planner(text):
+    from app.agent.price_intent import price_form_target
+
+    assert price_form_target(text) is None

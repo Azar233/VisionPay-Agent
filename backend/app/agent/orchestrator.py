@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
+from dataclasses import replace
 from typing import AsyncGenerator, Callable
 
 from app.agent.agents import CatalogAgent, DatasetAgent, KnowledgeAgent, TrainingAgent
@@ -12,6 +15,9 @@ from app.agent.custom_instructions import (
     render_custom_instructions,
 )
 from app.agent.detection_agent import DetectionAgent
+from app.agent.price_intent import price_form_target
+from app.agent.tools.catalog_tools import build_catalog_tools
+from app.agent.tools.interaction_tools import build_interaction_tools
 from app.agent.prompts import SUPERVISOR_SUMMARY_PROMPT
 from app.agent.routing import AgentRouter, RouteDecision
 from app.agent.usage import usage_metadata
@@ -69,6 +75,8 @@ def sanitize_result_payload(value):
 class MultiAgentOrchestrator:
     """Route user requests to domain agents and run them in single, parallel or pipeline mode."""
 
+    summary_strategy = "hybrid"
+
     def __init__(
         self,
         *,
@@ -114,6 +122,8 @@ class MultiAgentOrchestrator:
         active_workflow_agent: str | None = None,
     ) -> RouteDecision:
         """Session continuation, scoped reads, LLM planning, then hybrid fallback."""
+        if not has_attachments and not self.choose_price_version and price_form_target(message):
+            return RouteDecision.single("catalog", "price_form", 1.0, "明确请求填写改价金额")
         decision = self.router.deterministic_safety(
             message,
             has_attachments=has_attachments,
@@ -134,6 +144,19 @@ class MultiAgentOrchestrator:
                 direct = self.router.fast_read(message)
                 if direct:
                     return direct
+                projection = self._projection_route(message)
+                if projection:
+                    return projection
+            # Never let a reference batch become a second lookup via a rewritten task.
+            # Only handle independent detail + price reads, leaving dependencies to the planner.
+            if (self.catalog_read_version and not (has_attachments or active_workflow_agent)
+                    and len(set(re.findall(r"\d+", message))) == 2
+                    and re.search("并行|独立查询|互不依赖|分头|同时", message)
+                    and re.search("详情|版本标识", message)
+                    and not re.search("先|再|成功|之后|才能|如果|依赖于|不要并行|不能并行|不是独立|"
+                                      "改|调价|删除|预览|确认|表单|冻结|样品|新增|训练|检测|识别|解释|为什么|如何", message)):
+                return RouteDecision.parallel(["dataset", "catalog"], "scoped_parallel", 1.0,
+                                              "同一明确版本上的独立详情与查价请求")
             llm_decision = await self.router.route_llm(
                 message,
                 has_attachments=has_attachments,
@@ -141,6 +164,12 @@ class MultiAgentOrchestrator:
                 active_workflow_agent=active_workflow_agent,
             )
             if llm_decision:
+                if (self.catalog_read_version and llm_decision.is_pipeline
+                        and set(llm_decision.agents) == {"dataset", "catalog"}
+                        and re.search("并行|独立查询|互不依赖|分头", message)
+                        and not re.search("先|再|成功|之后|才能|依赖于|不要并行|不能并行|不是独立", message)):
+                    llm_decision = replace(llm_decision, execution_mode="parallel", method="scoped_parallel",
+                                           reason="同一明确版本上的独立只读查询")
                 logger.info(
                     "LLM 路由: agents=%s mode=%s reason=%s",
                     llm_decision.agents,
@@ -220,6 +249,30 @@ class MultiAgentOrchestrator:
             return agent.stream(message, history, context, self.custom_instructions)
         return agent.stream(message, history, context)
 
+    def _direct_price(self, decision: RouteDecision):
+        """Use the same version-bound tool as the specialist, never the default dataset."""
+        if (decision.method != "fast_read" or decision.agents != ["catalog"]
+                or not decision.price_keyword or not self.catalog_read_version or self.custom_instructions):
+            return None
+        tools = build_catalog_tools(self.user_id, self.session_uuid, read_version=self.catalog_read_version)
+        lookup = next(tool for tool in tools if tool.name == "list_product_prices")
+        return lookup, {"dataset_version_id": self.catalog_read_version, "keyword": decision.price_keyword}
+
+    @staticmethod
+    def _price_reply(payload: dict, args: dict) -> str | None:
+        if payload.get("error") or payload.get("dataset_version_id") != args["dataset_version_id"]:
+            return None
+        rows = payload.get("items") or []
+        if len(rows) != 1 or rows[0].get("name") != args["keyword"]:
+            return None
+        item = rows[0]
+        price = item.get("unit_price")
+        currency = item.get("currency")
+        if (not item.get("has_price") or type(price) not in (int, float) or not math.isfinite(price)
+                or price < 0 or not re.fullmatch("[A-Z]{3}", currency or "")):
+            return None
+        return f"{item['name']}：{price} {currency}"
+
     async def stream(
         self,
         message: str,
@@ -229,6 +282,30 @@ class MultiAgentOrchestrator:
     ) -> AsyncGenerator[dict, None]:
         selected = decision or await self.aroute(message, has_attachments=bool(attachment_paths))
         yield selected.event()
+
+        # prepare_history always includes one system state, even on the first turn.
+        prior_turns = history and (len(history) > 1 or history[0].get("role") != "system")
+        direct = None if prior_turns or attachment_paths else self._direct_price(selected)
+        if direct:
+            tool, args = direct
+            yield {"type": "tool_call", "agent": "catalog", "tool": tool.name, "input": args}
+            result = await tool.ainvoke(args)
+            yield {"type": "tool_result", "agent": "catalog", "tool": tool.name, "content": result}
+            reply = self._price_reply(json.loads(result), args)
+            if reply:
+                yield {"type": "text_chunk", "agent": "catalog", "content": reply}
+                return
+            # Ambiguous, missing or unpriced products need contextual handling.
+
+        if selected.method == "price_form" and (target := price_form_target(message)):
+            tool, = build_interaction_tools("catalog")
+            args = {"purpose": "catalog.update_price", "known_values": target}
+            yield {"type": "tool_call", "agent": "catalog", "tool": tool.name, "input": args}
+            result = await tool.ainvoke(args)
+            yield {"type": "tool_result", "agent": "catalog", "tool": tool.name, "content": result}
+            yield {"type": "input_form", "agent": "catalog", "form": json.loads(result)}
+            yield {"type": "text_chunk", "agent": "catalog", "content": "请核对版本和商品 ID，填写目标单价。提交后生成预览，确认前不会改价。"}
+            return
 
         if selected.is_pipeline:
             async for event in self._pipeline_stream(message, attachment_paths, history, selected):
@@ -300,7 +377,7 @@ class MultiAgentOrchestrator:
                     if event_type == "text_chunk":
                         drafts[agent_name] += event.get("content", "")
                         continue
-                    if event_type in ("tool_result", "detection_result", "error"):
+                    if event_type in ("tool_result", "detection_result", "error") or event_type in _INTERACTIVE_EVENT_TYPES:
                         structural[agent_name].append(dict(event))
                     if event_type in _INTERACTIVE_EVENT_TYPES:
                         interactive = True
@@ -368,6 +445,14 @@ class MultiAgentOrchestrator:
 
         async def run_agent(agent_name: str) -> None:
             sub_message = decision.task_for(agent_name, message)
+            if self.catalog_read_version and set(agents) == {"catalog", "dataset"}:
+                # Discard a planner rewrite that reintroduces a reference version.
+                references = set(re.findall(r"\d+", message)) - {str(self.catalog_read_version)}
+                if references.intersection(re.findall(r"\d+", sub_message)):
+                    sub_message = message
+                tool = ("list_product_prices，参数 dataset_version_id" if agent_name == "catalog"
+                        else "get_dataset_version_detail，参数 dataset_id")
+                sub_message += f"\n本轮限定版本。请调用 {tool}={self.catalog_read_version}，不能省略或改用默认版本。"
             try:
                 async for event in self._agent_stream(
                     agent_name,
@@ -404,7 +489,7 @@ class MultiAgentOrchestrator:
             if event_type == "text_chunk":
                 drafts[agent_name] += event.get("content", "")
                 continue
-            if event_type in ("tool_result", "detection_result", "error"):
+            if event_type in ("tool_result", "detection_result", "error") or event_type in _INTERACTIVE_EVENT_TYPES:
                 structural[agent_name].append(dict(event))
             yield event
 
@@ -439,6 +524,96 @@ class MultiAgentOrchestrator:
             parts.append(f"上一步 {agent_name} Agent 的回复：\n{draft}")
         return "\n\n".join(parts)
 
+    def _projection_fields(self, message):
+        """Shared eligibility for routing and summarizing a single-version price projection."""
+        version_id = self.catalog_read_version
+        fields = re.search(
+            r"(?:只|仅)?(?:返回|列出|给出|输出|报|列|要求)(?:完整)?版本(?:号|标识)[、，,]"
+            r"(?:品名|商品名称?)[、和与及，,]"
+            r"(?P<extra>商品 *ID[、，,](?:class_name|类别英文名)[、和与及，, ]+)?"
+            r"(?:单价|价格|售价|金额)[。！! ]*$", message, re.I)
+        if (not fields or not version_id or self.custom_instructions or self.choose_price_version
+                or (not fields["extra"] and not fields[0].startswith(("只", "仅")))
+                or set(re.findall(r"\d+", message)) != {str(version_id)}
+                or len(re.findall(r"单价|售价|价格|标价|现价|价目", message[:fields.start()])) != 1
+                or re.search("类别|状态|条码|解释|原因|换算|合计|比较|分析|是否|表单|改价|调价|预览|确认|样品|"
+                             "修改|删除|另外|顺便|训练|检测|识别|翻译|英文|JSON|表格|为什么|以及其他|还是|分别|"
+                             "以及|还有|、|和.+和|或|也查|不要|除了|不含|折扣|汇率|批量|[+&/]",
+                             message[:fields.start()], re.I)):
+            return None
+
+        return fields
+
+    def _projection_route(self, message: str) -> RouteDecision | None:
+        fields = self._projection_fields(message)
+        if not fields:
+            return None
+        query = message[:fields.start()]
+        if ("详情" not in query or re.search(
+                "改|调价|写|添加|新增|更新|设为|设置|下架|移除|撤|取消|冻结|补录|提交|保存|执行|清空|"
+                "不并行|不可|不能|禁止|别|并非|不是|如果|失败|否则|默认|跨版|上次|刚才|继续|之前|推荐|"
+                "库存|销量|统计|搜索|其他|其它|[?？]", query)):
+            return None
+        parallel = re.search("并行|分头|同时|互不依赖|独立查询", query)
+        ordered = re.search("依次|先|再|然后|之后|成功|才能|取到|拿到", query)
+        agents = ["dataset", "catalog"]
+        if parallel and not ordered:
+            return RouteDecision.parallel(agents, "projection", 1.0, "同版详情和价格独立读取")
+        if (ordered and not parallel and re.search("详情.*(?:再|然后|才能|成功后)", query)
+                and not re.search("单价|售价|价格|标价|现价|价目", query.split("详情")[0])):
+            return RouteDecision.pipeline(agents, "projection", 1.0, "先查版本详情再读取同版价格")
+        return None
+
+    def _structured_summary(self, structural, message, history):
+        """Answer only a scoped field projection backed by both live tools."""
+        if history and (len(history) != 1 or history[0].get("role") != "system"):
+            return None
+        fields = self._projection_fields(message)
+        if not fields:
+            return None
+        version_id = self.catalog_read_version
+        results = {}
+        for agent, name in (("dataset", "get_dataset_version_detail"), ("catalog", "list_product_prices")):
+            events = structural.get(agent, [])
+            if len(events) != 1 or events[0].get("type") != "tool_result" or events[0].get("tool") != name:
+                return None
+            try:
+                data = json.loads(events[0]["content"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            if not isinstance(data, dict) or data.get("error"):
+                return None
+            results[agent] = data
+        detail, prices = results["dataset"], results["catalog"]
+        version = detail.get("version")
+        if (detail.get("id") != version_id or not isinstance(version, str)
+                or not version.strip() or prices.get("version") != version or prices.get("is_default_scope")):
+            return None
+        rows = prices.get("items")
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            return None
+        matches = [r for r in rows if isinstance(r.get("name"), str) and r["name"] and r["name"] in message]
+        if len(matches) != 1:
+            return None
+        row, = matches
+        # Avoid suffix hits (e.g. 茶 inside 红茶) and partial answers to multi-item requests.
+        if (not re.search(r"(?:和|与|及|查询|查|获取|读取|读|取)(?:同版|同一版本的)?" + re.escape(row["name"])
+                          + r"的?(?:单价|售价|价格|标价|现价|价目)", message)
+                or not isinstance(row.get("currency"), str)
+                or not re.fullmatch(r"[\w.\-]{1,100}", version)):
+            return None
+        reply = self._price_reply({**prices, "items": matches},
+                                  {"dataset_version_id": version_id, "keyword": row["name"]})
+        if not reply:
+            return None
+        if fields["extra"]:
+            pid, label = row.get("product_id"), row.get("class_name")
+            if (type(pid) is not int or pid <= 0 or not isinstance(label, str)
+                    or not re.fullmatch(r"[\w.\-]{1,100}", label)):
+                return None
+            return f"{version} · {reply} · 商品 ID {pid} · class_name {label}"
+        return f"{version} · {reply}"
+
     async def _supervisor_summary(
         self,
         drafts: dict[str, str],
@@ -457,6 +632,19 @@ class MultiAgentOrchestrator:
         from langchain_openai import ChatOpenAI
 
         from app.agent.history import build_chat_history
+
+        if set(agents) == {"dataset", "catalog"}:
+            if self.summary_strategy == "direct":
+                # Experimental control. Never concatenate raw tool payloads.
+                reply = "\n\n".join(f"【{a}】\n{drafts[a]}" for a in agents if drafts.get(a))
+                if reply:
+                    yield {"type": "text_chunk", "agent": "supervisor", "content": reply, "merge": "direct"}
+                return
+            if self.summary_strategy == "hybrid":
+                reply = self._structured_summary(structural, message, history)
+                if reply:
+                    yield {"type": "text_chunk", "agent": "supervisor", "content": reply, "merge": "structured"}
+                    return
 
         material: list[str] = []
         for agent_name in agents:
@@ -503,6 +691,7 @@ class MultiAgentOrchestrator:
         system_content = (
             "你是 VisionPay 的多智能体调度中枢。请根据用户问题以及各 Agent 的执行结果，"
             "整合成一段简洁、连贯、专业的中文回复。不要编造数据中不存在的信息。"
+            "请求版本号或版本标识时，使用详情工具的完整 version 字段，不以数字 ID 代替。"
         )
         if self.custom_instructions:
             # 与各 Agent 相同的安全渲染：用户偏好只影响表达风格，不改变事实与安全边界。

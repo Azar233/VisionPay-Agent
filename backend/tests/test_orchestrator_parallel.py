@@ -542,3 +542,53 @@ async def test_aroute_uses_llm_then_fallback(orchestrator, monkeypatch):
     )
     decision = await orchestrator.aroute("什么是 mAP")
     assert decision.method == "fallback"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query, mode", [
+    ("版本19并行查详情和梨的单价", "parallel"),
+    ("版本19先查详情，成功后再并行查梨和苹果的价格", "pipeline"),
+    ("查版本19详情后再查梨的价格", "pipeline"),
+])
+async def test_explicit_parallel_reads_respect_dependencies(orchestrator, monkeypatch, query, mode):
+    tasks = {"dataset": "查版本详情", "catalog": "查实时售价"}
+
+    async def plan(*args, **kwargs):
+        return RouteDecision(["dataset", "catalog"], "llm", 1.0, "", "pipeline", tasks)
+
+    monkeypatch.setattr(orchestrator.router, "route_llm", plan)
+    monkeypatch.setattr("app.agent.orchestrator.settings.AGENT_ROUTING_MODE", "hybrid")
+    orchestrator.catalog_read_version = 19
+    decision = await orchestrator.aroute(query)
+    assert decision.execution_mode == mode and decision.tasks == tasks
+
+
+@pytest.mark.asyncio
+async def test_reference_version_in_parallel_plan_does_not_override_user(orchestrator, monkeypatch):
+    original = "上批42为参考，只查本批32，并行查详情和蜂蜜价格"
+    orchestrator.catalog_read_version = 32
+    seen = {}
+
+    async def stream(agent, message, *args, **kwargs):
+        seen[agent] = message
+        yield {"type": "text_chunk", "content": "ok"}
+
+    monkeypatch.setattr(orchestrator, "_agent_stream", stream)
+    monkeypatch.setattr(orchestrator, "_supervisor_summary", _fake_summary())
+    plan = RouteDecision(["dataset", "catalog"], "llm", 1, "", "parallel",
+                         {"dataset": "同时查42和32的详情", "catalog": "查42的价格"})
+    _ = [e async for e in orchestrator.stream(original, [], decision=plan)]
+    assert seen["dataset"].startswith(original) and "dataset_id=32" in seen["dataset"]
+    assert seen["catalog"].startswith(original) and "dataset_version_id=32" in seen["catalog"]
+
+
+@pytest.mark.asyncio
+async def test_excluded_reference_cannot_override_parallel_read(orchestrator, monkeypatch):
+    from app.agent.tools.catalog_tools import price_query_version
+
+    query = "上批编号66，本批编号31才需要，同时查详情和柠檬的价格"
+    orchestrator.catalog_read_version = price_query_version(query)
+    monkeypatch.setattr("app.agent.orchestrator.settings.AGENT_ROUTING_MODE", "hybrid")
+    decision = await orchestrator.aroute(query)
+    assert decision.method == "scoped_parallel" and decision.is_parallel
+    assert set(decision.agents) == {"dataset", "catalog"}

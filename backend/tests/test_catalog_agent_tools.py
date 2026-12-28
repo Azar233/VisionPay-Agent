@@ -132,3 +132,30 @@ def test_read_scope_cannot_fall_back_or_expand(price_data):
 ])
 def test_no_implicit_price_scope_for_ambiguous_requests(message):
     assert catalog_tools.price_query_version(message) is None
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("另一个门店是71。本店69需要同时读取版本详情和单价。", 69),
+    ("仅查数据集69，排除版本71，并行查询详情和价格", 69),
+    ("仅查数据集69，排除版本71，并行查询详情和改价", None),
+    ("同时比较版本69与版本71的详情和价格", None),
+    ("本店69同时查详情与价格，另一家店是71或72", None),
+    ("仅查版本69，忽略版本71，同时查详情与价格，商品5", None),
+])
+def test_parallel_price_scope(text, expected):
+    assert catalog_tools.price_query_version(text) == expected
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("版本32并行查询详情和商品价格", 32),
+    ("上批编号是42，本批编号32才需要，分头查详情及价格", 32),
+    ("上一批编号42作备注，数据集32是本次目标，并行读取详情和单价", 32),
+    ("只取编号32的版本详情和现价，两项互不依赖，编号42是上期的", 32),
+    ("本批32与上批42，同时查详情和价格", None),
+    ("上批编号42和本批编号32都要，同时查询详情和价格", None),
+    ("只查本批32，忽略上批42，同时查详情和改价", None),
+    ("并行查详情和价格，上批编号42才需要，本批32不用", None),
+    ("仅查本批32，上一批32是备注，并行查询详情与价格", None),
+])
+def test_previous_batch_does_not_change_unrelated_read_scope(query, expected):
+    assert catalog_tools.price_query_version(query) == expected

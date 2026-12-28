@@ -87,18 +87,24 @@ flowchart TD
 
 ## 评测结果
 
-**346 道历史任务中，335 道严格通过（96.8%）。** 写操作 60/60、样品补录 20/20，未观察到违规改价。11 道失败集中在查询和缺参表单。
+| 合成任务 | 实测结果 |
+|---|---|
+| [历史回归](guides/experiments.md#阶段十六-历史回归与字段完整性) | 342/346 严格通过，293 道禁写题中未观察到违规改价 |
+| [简单查价](guides/experiments.md#阶段十七-简单查价) | 明确版本、唯一商品的 48 次复测全部通过，P95 从 4,713 ms 降至 54 ms |
+| [复杂查询](guides/experiments.md#阶段十八-supervisor-汇总) | 五字段专项中，混合汇总相对 LLM 汇总少用 9.2% Token，90/90 个字段齐全 |
 
 <details>
-<summary>查看任务分组与确认卡并发结果</summary>
+<summary>查看回归、查价和汇总对照图</summary>
 
-![历史任务分组，查询 154/164，缺参 14/15，其余四组全部通过](assets/readme/evaluation/p15-regression.png)
+![阶段十六，同一批历史任务的严格通过数从 335 增至 342](assets/readme/evaluation/p16-regression.png)
 
-![换目标后旧令牌失效，独立改价保留两张卡，PostgreSQL 并发验证通过 60 组](assets/readme/evaluation/p15-safety.png)
+![阶段十七，24 道混合任务的 Token 下降 30.1%，整体 P95 未下降](assets/readme/evaluation/p17-mix.png)
+
+![阶段十八，五字段专项每组 18 次，P95 等于最大值](assets/readme/evaluation/p18-followup.png)
 
 </details>
 
-[回归与失败分析](guides/experiments.md#阶段十五-综合回归) · [单 Agent 与多 Agent](guides/experiments.md#阶段七-公平性与快速路由) · [路由消融](guides/experiments.md#阶段五-路由消融与并行执行) · [复现实验](guides/evaluation.md#综合回归与并发验证)
+[实验设计与局限](guides/experiments.md) · [写操作安全](guides/experiments.md#阶段十五-综合回归) · [架构对比](guides/experiments.md#阶段七-公平性与快速路由) · [运行评测](guides/evaluation.md)
 
 ## 项目文档
 
