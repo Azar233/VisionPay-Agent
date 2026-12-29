@@ -15,7 +15,9 @@ from app.agent.custom_instructions import (
     render_custom_instructions,
 )
 from app.agent.detection_agent import DetectionAgent
-from app.agent.price_intent import price_form_target
+from app.agent.price_intent import (
+    mixed_price_target, parallel_product, price_choice_args, price_form_target, referenced_product,
+)
 from app.agent.tools.catalog_tools import build_catalog_tools
 from app.agent.tools.interaction_tools import build_interaction_tools
 from app.agent.prompts import SUPERVISOR_SUMMARY_PROMPT
@@ -97,6 +99,7 @@ class MultiAgentOrchestrator:
         self.router = AgentRouter()
         self.catalog_read_version = catalog_read_version
         self.choose_price_version = False
+        self.previous_detail_id: int | None = None
 
     def route(
         self,
@@ -130,6 +133,14 @@ class MultiAgentOrchestrator:
             preferred_agent=preferred_agent,
             active_workflow_agent=active_workflow_agent,
         )
+        use_planner = str(settings.AGENT_ROUTING_MODE).strip().lower() != "embedding_only"
+        # A field-only catalog continuation can use verified evidence too. Never displace a workflow.
+        if (use_planner and not (has_attachments or active_workflow_agent or self.custom_instructions)
+                and (not decision or (decision.method == "conversation_context" and decision.agents == ["catalog"]
+                                      and not self.choose_price_version))):
+            scoped = self._scoped_read(message)
+            if scoped:
+                return scoped
         if decision:
             logger.info(
                 "会话延续路由: agents=%s method=%s reason=%s",
@@ -139,7 +150,7 @@ class MultiAgentOrchestrator:
             )
             return decision
 
-        if str(settings.AGENT_ROUTING_MODE).strip().lower() != "embedding_only":
+        if use_planner:
             if not (has_attachments or preferred_agent or active_workflow_agent):
                 direct = self.router.fast_read(message)
                 if direct:
@@ -249,14 +260,50 @@ class MultiAgentOrchestrator:
             return agent.stream(message, history, context, self.custom_instructions)
         return agent.stream(message, history, context)
 
+    def _scoped_read(self, message: str) -> RouteDecision | None:
+        if self.choose_price_version:
+            target = mixed_price_target(message)
+            if not target:
+                return None
+            self.catalog_read_version, name = target
+            method = "read_and_choose"
+        elif self.previous_detail_id and (name := referenced_product(message)):
+            self.catalog_read_version = self.previous_detail_id
+            method = "referenced_price"
+        else:
+            return None
+        return RouteDecision(agents=["catalog"], method=method, confidence=1.0,
+                             reason="限定版本只读查价，写入目标独立选择", price_keyword=name)
+
+    def _price_lookup(self, keyword):
+        tools = build_catalog_tools(self.user_id, self.session_uuid, read_version=self.catalog_read_version)
+        lookup = next(tool for tool in tools if tool.name == "list_product_prices")
+        return lookup, {"dataset_version_id": self.catalog_read_version, "keyword": keyword}
+
+    async def _read_events(self, keyword, message):
+        """One exact lookup. Never guess an item from partial or duplicate matches."""
+        tool, args = self._price_lookup(keyword)
+        yield {"type": "tool_call", "agent": "catalog", "tool": tool.name, "input": args}
+        result = await tool.ainvoke(args)
+        yield {"type": "tool_result", "agent": "catalog", "tool": tool.name, "content": result}
+        data = json.loads(result)
+        reply = self._price_reply(data, args)
+        if reply and re.search("class_name|类别英文名", message):
+            label = data["items"][0].get("class_name")
+            if isinstance(label, str) and re.fullmatch(r"[\w.\-]{1,100}", label):
+                reply = f"{keyword}，{label}，{reply.split('：', 1)[1]}"
+            else:
+                reply = None
+        if not reply:
+            reply = "未能核实该版本中唯一匹配的商品及其价格，请核对商品全名和版本。"
+        yield {"type": "text_chunk", "agent": "catalog", "content": reply}
+
     def _direct_price(self, decision: RouteDecision):
         """Use the same version-bound tool as the specialist, never the default dataset."""
         if (decision.method != "fast_read" or decision.agents != ["catalog"]
                 or not decision.price_keyword or not self.catalog_read_version or self.custom_instructions):
             return None
-        tools = build_catalog_tools(self.user_id, self.session_uuid, read_version=self.catalog_read_version)
-        lookup = next(tool for tool in tools if tool.name == "list_product_prices")
-        return lookup, {"dataset_version_id": self.catalog_read_version, "keyword": decision.price_keyword}
+        return self._price_lookup(decision.price_keyword)
 
     @staticmethod
     def _price_reply(payload: dict, args: dict) -> str | None:
@@ -285,6 +332,19 @@ class MultiAgentOrchestrator:
 
         # prepare_history always includes one system state, even on the first turn.
         prior_turns = history and (len(history) > 1 or history[0].get("role") != "system")
+        if selected.method in ("referenced_price", "read_and_choose"):
+            async for event in self._read_events(selected.price_keyword, message):
+                yield event
+            if selected.method == "read_and_choose":
+                tool, = build_interaction_tools("catalog", choose_version=True)
+                args = price_choice_args(message)
+                yield {"type": "tool_call", "agent": "catalog", "tool": tool.name, "input": args}
+                result = await tool.ainvoke(args)
+                yield {"type": "tool_result", "agent": "catalog", "tool": tool.name, "content": result}
+                yield {"type": "input_form", "agent": "catalog", "form": json.loads(result)}
+                yield {"type": "text_chunk", "agent": "catalog",
+                       "content": "。改价目标尚未确定，请在表单中选择版本和商品。未生成预览或改价。"}
+            return
         direct = None if prior_turns or attachment_paths else self._direct_price(selected)
         if direct:
             tool, args = direct
@@ -454,6 +514,13 @@ class MultiAgentOrchestrator:
                         else "get_dataset_version_detail，参数 dataset_id")
                 sub_message += f"\n本轮限定版本。请调用 {tool}={self.catalog_read_version}，不能省略或改用默认版本。"
             try:
+                if (agent_name == "catalog" and decision.method == "projection"
+                        and not attachment_paths and self.catalog_read_version
+                        and (not history or (len(history) == 1 and history[0].get("role") == "system"))
+                        and (name := parallel_product(message))):
+                    async for event in self._read_events(name, message):
+                        await queue.put((agent_name, event))
+                    return
                 async for event in self._agent_stream(
                     agent_name,
                     sub_message,

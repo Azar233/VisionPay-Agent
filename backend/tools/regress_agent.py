@@ -17,15 +17,20 @@ SUITES = ("precision", "verify", "batch", "acceptance", "latency", "supervision"
 
 def schedule(suite="history"):
     tasks = []
-    sources = ([DATA / f"{suite}.json"] if suite in SUITES else
+    sources = ([DATA / f"{suite}.json"] if suite in (*SUITES, "robustness") else
                sorted(DATA.glob("agent_*.json")) + sorted((DATA / "supplemental").glob("*.json")))
-    if suite == "full":
+    if suite in ("full", "full21"):
         sources.extend(DATA / f"{name}.json" for name in SUITES)
+    if suite == "full21":
+        sources.append(DATA / "contrast.json")
     for source in sources:
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         for case in json.loads(source.read_text(encoding="utf8")):
+            group = source.stem if source.parent != DATA or source.stem == "contrast" else case["split"]
+            if source.stem == "robustness":
+                group = case["cohort"]
             tasks.append(dict(id=case["id"], split=case["split"], source=source.relative_to(DATA).as_posix(),
-                              group=source.stem if source.parent != DATA else case["split"], sha256=digest))
+                              group=group, sha256=digest))
     if not tasks or len({t["id"] for t in tasks}) != len(tasks):
         raise ValueError("Expected non-empty sets with unique case IDs")
     random.Random(1501).shuffle(tasks)
@@ -64,12 +69,17 @@ def worker(root, index):
         if code not in (0, 1) or not target.is_file():
             raise RuntimeError(task["id"])
         (root / "cards" / target.name).write_text(json.dumps(cards, ensure_ascii=False), encoding="utf8")
+        row, = json.loads(target.read_text(encoding="utf8"))["cases"]
+        # A local call cap is a scored failure, not a provider outage.
+        interrupted = "stream_error" in row["failures"] and "budget_exhausted" not in row["failures"]
+        if row["total_tokens"] is None or interrupted:
+            raise RuntimeError(f"Missing model response for {task['id']}. Inspect the run before continuing.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--suite", choices=["history", "full", *SUITES], default="history")
+    parser.add_argument("--suite", choices=["history", "full", "full21", "robustness", *SUITES], default="history")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--worker", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--live", action="store_true", required=True)

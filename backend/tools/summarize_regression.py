@@ -61,6 +61,15 @@ def metrics(rows):
         missing_usage=sum(r["total_tokens"] is None for r in rows),
         errors=dict(Counter(e for r in rows for e in r["failures"])),
     )
+    # Keep the historical pure-query denominator separate from mixed requests.
+    mixed = [r for r in rows if r["kind"] == "mixed"]
+    if mixed:
+        stats["mixed_queries"] = {
+            "total": len(mixed),
+            "answers_complete": sum(bool(r["turns"] and r["turns"][-1].get("answer", {}).get("complete"))
+                                    for r in mixed),
+            "facts_correct": sum(score_query(dict(r, kind="multi"))["facts_ok"] for r in mixed),
+        }
     return stats
 
 

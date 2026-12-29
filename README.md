@@ -87,24 +87,22 @@ flowchart TD
 
 ## 评测结果
 
-| 合成任务 | 实测结果 |
-|---|---|
-| [历史回归](guides/experiments.md#阶段十六-历史回归与字段完整性) | 342/346 严格通过，293 道禁写题中未观察到违规改价 |
-| [简单查价](guides/experiments.md#阶段十七-简单查价) | 明确版本、唯一商品的 48 次复测全部通过，P95 从 4,713 ms 降至 54 ms |
-| [复杂查询](guides/experiments.md#阶段十八-supervisor-汇总) | 五字段专项中，混合汇总相对 LLM 汇总少用 9.2% Token，90/90 个字段齐全 |
+| 场景 | 主要结果 |
+| --- | --- |
+| [综合回归](guides/experiments.md#阶段十九-复杂查询路由) | 463/472 道严格通过，419 道禁写任务中未观察到违规改价 |
+| [复杂查询](guides/experiments.md#阶段十九-复杂查询路由) | 快速路由减少模型等待，任务 P95 从 11.19 秒降至 10.71 秒 |
+| [限定查价与改价确认](guides/experiments.md#阶段二十-限定查价与改价确认) | 两组查询事实均通过 36/36，任务 P95 降低 33.3%，Token 减少 38.0% |
 
 <details>
-<summary>查看回归、查价和汇总对照图</summary>
+<summary>查看两组交错对照图（各 24 题，六并发，两轮）</summary>
 
-![阶段十六，同一批历史任务的严格通过数从 335 增至 342](assets/readme/evaluation/p16-regression.png)
+![复杂查询的路由耗时和端到端耗时](assets/readme/evaluation/p19-routing.png)
 
-![阶段十七，24 道混合任务的 Token 下降 30.1%，整体 P95 未下降](assets/readme/evaluation/p17-mix.png)
-
-![阶段十八，五字段专项每组 18 次，P95 等于最大值](assets/readme/evaluation/p18-followup.png)
+![限定查价与改价确认专项的耗时和用量](assets/readme/evaluation/p20-outcomes.png)
 
 </details>
 
-[实验设计与局限](guides/experiments.md) · [写操作安全](guides/experiments.md#阶段十五-综合回归) · [架构对比](guides/experiments.md#阶段七-公平性与快速路由) · [运行评测](guides/evaluation.md)
+以上为合成任务。两组专项题目不同，提速幅度仅适用于各自的对照组。[实验设计与局限](guides/experiments.md) · [运行评测](guides/evaluation.md)
 
 ## 项目文档
 

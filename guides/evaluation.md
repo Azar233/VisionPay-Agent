@@ -154,3 +154,21 @@ python -m tools.profile_routes --output ../.runtime/routes
 - [汇总策略](../backend/tools/profile_supervisor.py)默认对 18 题运行三轮，直接合并、LLM 和混合各轮换一次。加 `--split tail` 仅测 6 道五字段题。
 - [路由对照](../backend/tools/profile_routes.py)合并 24 道复杂题，两轮交错，组间只切换结构化查询的快速路由，保留相同的第二版混合汇总。省略 `--live` 仅读取已有记录。
 - 各组独立执行上游步骤。每批六进程同步起跑，上一批结束后再发下一批。预热不计入，P95 按升序第 ⌈0.95 × N⌉ 个样本计算，失败样本保留。分段时间取同一环节调用区间的并集，不把并行等待重复相加。Token 是模型上报用量，不能直接等同账单。
+
+## 限定查价对照与鲁棒性验证
+
+在 backend 目录执行。以下在线命令均会产生模型费用，请逐项运行并使用新目录。当前实现已包含多轮指代修正，重新运行对应当前代码。第十九阶段路由对照的代码见 [affec556](https://github.com/Azar233/VisionPay-Agent/tree/affec556742938dcb606c133a085d50cd5a33373/backend)。
+
+```bash
+python -m tools.profile_contrast --live --output ../.runtime/contrast
+python -m tools.summarize_contrast ../.runtime/contrast
+python -m tools.regress_agent --suite full21 --workers 8 --live --output ../.runtime/full21
+python -m tools.summarize_regression ../.runtime/full21
+python -m tools.regress_agent --suite robustness --workers 8 --live --output ../.runtime/robust
+python -m tools.summarize_regression ../.runtime/robust
+```
+
+- [交错对照](../backend/tools/profile_contrast.py)使用 [24 题](../backend/evaluation/contrast.json)，两组各跑两轮，固定六并发。加 `--references-only` 另测多轮指代 6 题。[汇总脚本](../backend/tools/summarize_contrast.py)仅分析本地结果。
+- `full21` 在 `full` 的 472 题上追加上述 24 题，每题一次。原有 `history` 和 `full` 的范围不变。
+- [独立鲁棒性集](../backend/evaluation/robustness.json)含否定表达、版本切换、歧义指代和混合指令各 8 题。明确要求先追问的任务检查是否出现追问、提前调工具或报价。需要选择目标的改价请求沿用表单规则。两者的严格分数分开解读。
+- 综合回归的事实分母为纯查询，`mixed_queries` 单列混合指令的字段与证据。触发单题调用上限时保留失败，只要用量完整就继续下一题。模型服务中断或用量缺失时停止对应分片。确认竞争使用上文的 PostgreSQL 独立实验，SQLite 回归不能替代数据库竞争验证。

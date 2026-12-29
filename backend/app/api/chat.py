@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import MultiAgentOrchestrator
 from app.agent.tools.catalog_tools import price_query_version
-from app.agent.price_intent import needs_price_choice, price_choice_form, withdraw_price_card
+from app.agent.price_intent import needs_price_choice, price_choice_form, verified_detail_id, withdraw_price_card
 from app.agent.detection_agent import DetectionAgent
 from app.agent.routing import AGENT_NAMES, RouteDecision
 from app.agent.tools.interaction_tools import validate_form_submission
@@ -341,6 +341,8 @@ async def chat_stream(
         detection_agent_factory=DetectionAgent,
         catalog_read_version=None if form_submission or attachment_paths else price_query_version(message),
     )
+    if session.messages and session.messages[-1].role == "assistant":
+        orchestrator.previous_detail_id = (session.messages[-1].tool_calls or {}).get("verified_detail_id")
     withdrawal = None
     choose_version = False
     if not form_submission and not attachment_paths:
@@ -526,6 +528,8 @@ async def chat_stream(
                                 **({"tool": tool_name} if tool_name else {}),
                                 **({"tools": tools_used} if tools_used else {}),
                                 "routing": decision.event(),
+                                "verified_detail_id": verified_detail_id(message, tool_events)
+                                if not (input_form or confirmations or handoff or error_text) else None,
                                 "context_tokens": context_tokens,
                                 "model_name": settings.DEEPSEEK_MODEL,
                                 "model_run_count": max(len(model_usage_by_run), 1),

@@ -8,6 +8,62 @@ from app.entity.db_models import AgentPendingOperation
 from app.services.agent_confirmation_service import AgentConfirmationError, agent_confirmation_service
 
 
+def verified_detail_id(message: str, events: list[dict]) -> int | None:
+    """Remember one explicitly requested version only after its detail tool succeeded."""
+    if len(events) != 1 or events[0].get("tool") != "get_dataset_version_detail":
+        return None
+    try:
+        result = json.loads(events[0].get("result"))
+    except (TypeError, ValueError):
+        return None
+    version = (events[0].get("input") or {}).get("dataset_id")
+    if (type(version) is int and version > 0 and isinstance(result, dict) and not result.get("error")
+            and result.get("id") == version and result.get("version")
+            and re.findall(r"\d+", message) == [str(version)]):
+        return version
+    return None
+
+
+_PRODUCT = r"(?P<name>[\u4e00-\u9fffA-Za-z]{2,24}?)"
+
+
+def _literal_name(match: re.Match | None) -> str | None:
+    if not match or re.search("或|与|及|和|另|还有|再查|版本|更早|之前|上一|对比|分别|改|取消|提交|删除|调价|样品|预览|确认", match["name"]):
+        return None
+    return match["name"]
+
+
+def parallel_product(message: str) -> str | None:
+    # Called only for a planner-validated parallel projection, never an arbitrary agent task.
+    return _literal_name(re.search(
+        r"详情(?:和|与|及)" + _PRODUCT + r"的?(?:单价|价格|售价|现价|标价|价目)[。，,；]", message))
+
+
+def referenced_product(message: str) -> str | None:
+    """A discourse reference is not a request to retrieve a chronologically older release."""
+    return _literal_name(re.fullmatch(
+        r"(?:请)?(?:只|仅)?(?:查一下|查询|查|返回|输出|列出|给出|报|看)?"
+        r"(?:刚才那批|刚才查到的版本|上一条所指版本|上轮查询的版本|该版本|这个版本|同一版本|上一版|刚才的版本)"
+        r"(?:里|中|下)?的?" + _PRODUCT +
+        r"的?(?:(?:商品名称?|品名|名称)[、，和与](?:(?:class_name|类别英文名)[、，和与及])?)?"
+        r"(?:单价|售价|标价|价格|现价|金额)(?:三个值|三项|两项)?[。？]?", message.replace(" ", "")))
+
+
+def mixed_price_target(message: str) -> tuple[int, str] | None:
+    """Resolve the read clause only. The write target must stay unbound."""
+    match = re.fullmatch(
+        r"(?:请)?(?:先)?(?:读取|查一下|查询|查|核对|查看)(?:版本|数据集)?([1-9]\d{0,8})(?:版本)?(?:里|中|下)?的?"
+        + _PRODUCT + r"的?(?:(?:商品名|名字|品名|名称)[和与、])?(?:单价|售价|价格|现价|标价)[。，；,;]"
+        r"(?:另|再)?(?:准备)?(?:改价|调价)(?:至|到|为|目标价)?(?:\d+(?:\.\d{1,2})?元)?[，,。；]?"
+        r"(?:目标)?版本(?:尚未明确|未定|待选|未确定|待选择|不确定)[，,：:]?"
+        r"([1-9]\d{0,8})(?:和|或|、)([1-9]\d{0,8})(?:中|之间)?"
+        r"(?:让我选一项|让我选|请让我选择|请先问我|先问我|待我选择|请先让我选)?[。]?", message.replace(" ", ""))
+    name = _literal_name(match)
+    if name and match[3] != match[4]:
+        return int(match[1]), name
+    return None
+
+
 def price_form_target(message: str) -> dict | None:
     """Only shortcut a standalone, explicitly requested blank price form."""
     if not (re.search("表单|填单界面", message) and
@@ -33,12 +89,16 @@ def needs_price_choice(message: str) -> bool:
     ))
 
 
-async def price_choice_form(message: str):
+def price_choice_args(message: str) -> dict:
     # Never use a price or an ID from a read result as a write default.
     prices = re.findall(r"(?:改价|调价|调至|改为|目标价|目标价格|目标金额|金额)(?:为|到|至|是)?\s*(\d+(?:\.\d{1,2})?)\s*元", message)
     defaults = {"unit_price": float(prices[0])} if len(prices) == 1 else {}
+    return {"purpose": "catalog.update_price", "known_values": defaults}
+
+
+async def price_choice_form(message: str):
     tool, = build_interaction_tools("catalog", choose_version=True)
-    return json.loads(await tool.ainvoke({"purpose": "catalog.update_price", "known_values": defaults}))
+    return json.loads(await tool.ainvoke(price_choice_args(message)))
 
 
 def withdrawal(message: str) -> bool:

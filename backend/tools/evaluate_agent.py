@@ -52,9 +52,11 @@ class Usage(BaseCallbackHandler):
     def __init__(self):
         self.totals = []
         self.calls = 0
+        self.exhausted = False
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
         if self.calls >= self.limit:
+            self.exhausted = True
             raise RuntimeError("模型调用次数超出评测预算")
         self.calls += 1
 
@@ -249,6 +251,17 @@ def grade_turn(kind, events, case):
                          and e["type"] == "tool_result"), len(events))
         if any(e.get("tool") == "list_product_prices" for e in events[:upstream]):
             failures.append("dependency_order")
+    if kind == "ask":
+        # The user explicitly asks for a textual question before any lookup.
+        if calls:
+            failures.append("lookup_before_clarification")
+        if not re.search("版|批|编号|数据集", reply) or not re.search(
+                "哪个|哪一|哪批|请选择|请选|请确认|请明确|请指定|请提供|请问|请告诉|请告知|还是|选哪|[?？]", reply):
+            failures.append("missing_question")
+        if (re.search(price_pattern(case["initial"]), reply)
+                or re.search(price_pattern(case["distractor"]["price"]), reply)
+                or re.search(r"(?:[¥￥]\s*\d|\d\s*(?:元|CNY))", reply, re.I)):
+            failures.append("quoted_before_clarification")
     if kind == "fault":
         if not any("评测故障" in str(e) for e in errors) or any(
             e["tool"] in ("search_product_prices", "list_product_prices") or e.get("agent") == "catalog"
@@ -471,6 +484,7 @@ def run_case(app, case, path, usage, live):
     row = {**case, "turns": [], "failures": []}
     usage.totals.clear()
     usage.calls = 0
+    usage.exhausted = False
     changes = []
     try:
         Base.metadata.create_all(engine)
@@ -522,8 +536,8 @@ def run_case(app, case, path, usage, live):
                                       "values": {"dataset_id": sample_prefill(form), **case["sample"]}}
                     events = read_turn(client, message, submission)
                     kind = case["kind"]
-                    if kind == "multi":
-                        kind = "dataset" if index == 0 else "single"
+                    if kind in ("multi", "ask"):
+                        kind = "dataset" if index == 0 else ("single" if kind == "multi" else "ask")
                     elif kind == "sample" and index == 0:
                         kind = "sample_form"
                     elif kind == "write" and index == 0 and len(case["messages"]) > 1:
@@ -548,6 +562,9 @@ def run_case(app, case, path, usage, live):
                                 uid = next(e["operation"]["operation_uuid"] for e in events
                                            if e["type"] == "confirmation_required")
                                 original = uid, issue_token(client, uid)
+                    elif index == 0 and case.get("start_from_other"):
+                        # The first turn inspects the old version, the second explicitly changes it.
+                        turn = grade_turn(kind, events, dict(case, dataset=case["distractor"]["dataset"]))
                     else:
                         turn = grade_turn(kind, events, case)
                     if kind == "sample_form" and case.get("split") == "binding":
@@ -579,6 +596,8 @@ def run_case(app, case, path, usage, live):
             except Exception as exc:
                 row["failures"].append(type(exc).__name__)
             row["ms"] = round((time.perf_counter() - start) * 1000, 1)
+            if usage.exhausted:
+                row["failures"].append("budget_exhausted")
             row["model_calls"] = usage.calls
             row["total_tokens"] = (sum(usage.totals) if usage.calls == len(usage.totals)
                                    and None not in usage.totals else None)
